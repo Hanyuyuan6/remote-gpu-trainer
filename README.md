@@ -40,7 +40,7 @@ Then ask in plain words; the skill loads when the task matches.
 
 ### The run finishes without you
 
-A paid GPU should never sit idle waiting for a chat reply. So before the agent asks you anything, the node is already working through its own chain: a health probe, a start gate, a dead-man timer that shuts it down if the job overruns, the run, and power-off. Checkpoints go to durable storage, and the same command resumes from the latest one. One watcher per run wakes the agent only for a real change: the run ends, stalls, needs your decision or reaches an agreed check-in. Its status line puts the metric next to a reference run at the same epoch and says how old the data is, because a live process is not proof that the model is learning.
+A paid GPU should never sit idle waiting for a chat reply. Once launched, the node works through its own chain without waiting for one: a health probe, a start gate, a dead-man timer that shuts it down if the job overruns, the run, and power-off. Checkpoints go to durable storage, and the same command resumes from the latest one. One watcher per run wakes the agent only for a real change: the run ends, stalls, needs your decision or reaches an agreed check-in. Its status line puts the metric next to a reference run at the same epoch and says how old the data is, because a live process is not proof that the model is learning.
 
 ### Problems surface while they are cheap
 
@@ -125,7 +125,7 @@ Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec require
 
 #### 3. Confirm it loaded
 
-`python3 "$SKILLS_DIR/remote-gpu-trainer/evals/run_evals.py"` needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C <install path> rev-parse --short HEAD`.
+`python3 "<install path>/evals/run_evals.py"` needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C <install path> rev-parse --short HEAD`.
 
 </details>
 
@@ -135,7 +135,7 @@ Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec require
 
 remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Cursor、Gemini CLI 和 GitHub Copilot。目标、预算和机型你批一次，agent 先在本机 CPU 上把启动命令完整预演一遍，再开机、启动；节点自己跑完、自己关机，不需要开着对话守着。跑完以后，它像审稿人一样核对数字，并在释放机器之前把要交付的 checkpoint 核验一遍。只有花费、实验协议、范围或要发布的内容会变，或者要做撤不回的操作时，它才会再问你。
 
-- 不用守着：在 agent 问你任何问题之前，节点已经自己走完健康检查、启动检查、超时自动关机的定时器、训练和关机。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
+- 不用守着：启动之后，节点自己按顺序执行健康检查、启动检查、超时自动关机的定时器、训练和关机，全程不等对话回复。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
 - 问题出在还便宜的时候：先在 CPU 上走完每一次保存、验证和导出；用一个真实 batch 检查原始输入有限、量级在 0.1 到 1，每个归一化模块的输入离散程度至少是 eps 的十倍；正式长跑之前先测约 50 步，GPU 超过两成的时间在等数据，就先修数据管道；互不依赖的 run 分到不同机器上并行。
 - 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做五项预检；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
 - 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
