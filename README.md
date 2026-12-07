@@ -48,7 +48,7 @@ The exact launch command first runs on CPU with tiny data, through every stage s
 
 ### A finished run is not yet a result
 
-Before an experiment whose numbers go into a paper, the agent spends about 30 minutes on five checks: the data boundaries, one sample traced end to end, that the model actually learns, that the metric is scored correctly, and that the command about to run delivers every condition the paper promises. Afterwards it states seeds, changes one variable at a time when it attributes a cause, gives competing methods the same tuning budget, and probes leakage and variance. A matching hash proves the file is the same, a safe load proves the checkpoint is intact, and a fresh evaluation proves the metric; none stands in for another. `scripts/reconcile.py` checks the metric values quoted in your paper or slides against the evidence file.
+Before an experiment whose numbers go into a paper, the agent spends about 30 minutes on six checks: the data boundaries, one sample traced end to end, that the model actually learns, that the metric is scored correctly, that the command about to run delivers every condition the paper promises, and that each comparison follows the original paper's protocol row by row, with the reported setting and test set fixed before any test score is seen. Afterwards it states seeds, changes one variable at a time when it attributes a cause, gives competing methods the same tuning budget, and probes leakage and variance. A matching hash proves the file is the same, a safe load proves the checkpoint is intact, and a fresh evaluation proves the metric; none stands in for another. `scripts/reconcile.py` checks the metric values quoted in your paper or slides against the evidence file.
 
 ### Nothing is lost, leaked or billed by surprise
 
@@ -74,7 +74,7 @@ profiles/     per-platform facts, from launch and storage to teardown and billin
 references/   training failures by symptom (OOM, NaN, hangs, resume, speed),
               remote operations, checks on results
 scripts/      GPU health, resumable transfer, pull verification,
-              pre-flight audit, number reconciliation
+              pre-flight audit, number reconciliation, AutoDL console helper
 evals/        scenarios that CI checks on each push to main
 ```
 
@@ -137,7 +137,7 @@ remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Curso
 
 - 不用守着：启动之后，节点自己按顺序执行健康检查、启动检查、超时自动关机的定时器、训练和关机，全程不等对话回复。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
 - 问题出在还便宜的时候：先在 CPU 上走完每一次保存、验证和导出；用一个真实 batch 检查原始输入有限、量级在 0.1 到 1，每个归一化模块的输入离散程度至少是 eps 的十倍；正式长跑之前先测约 50 步，GPU 超过两成的时间在等数据，就先修数据管道；互不依赖的 run 分到不同机器上并行。
-- 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做五项预检；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
+- 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做六项预检（第六项：对比实验逐行对照原论文的协议，主报设置和测试集在看到任何测试分数之前定死）；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
 - 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
 
 支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。国内网络的常见问题，比如 AutoDL 学术加速、HF 镜像、只放行 443 端口时怎么连 SSH，都有现成的处理步骤。

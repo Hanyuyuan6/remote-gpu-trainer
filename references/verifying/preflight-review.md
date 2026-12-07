@@ -1,6 +1,6 @@
 # Pre-flight review before a paper experiment (about 30 minutes)
 
-Run this before the real run whose numbers go into a paper. Five checks, about six minutes each, reusing the
+Run this before the real run whose numbers go into a paper. Six checks, about five minutes each, reusing the
 project's own checks. Report what was not covered; passing is not proof of scientific correctness.
 
 1. **Data boundaries.** Read the actual split lists; check independent scenes or objects and cross-split
@@ -21,5 +21,14 @@ project's own checks. Report what was not covered; passing is not proof of scien
    condition (for example noise-free) is missing, the real data is replaced or shrunk, an uncounted
    operator is reported as zero compute, or a heavy stage silently runs on the CPU.
 
-If the project-audit skill is installed, record the five checks on the rented node as the run-through page that
+6. **The protocol you compare against.** Before a baseline or comparison runs, write one table: the original
+   paper's protocol against ours, row by row (data split, preprocessing, metric definition, training budget,
+   hyperparameters), and fix the reported setting and the test set in the config before any test score is
+   seen. In computational imaging add three rows: the same forward model simulates and reconstructs (the
+   inverse crime), every method is scored by one metric function (`data_range`, normalisation, cropping,
+   registration), and the noise model is stated. A second model family checks the table against the paper and
+   the code before the GPU run. Fail: a row differs and is not declared, the reported setting or test set was
+   picked after seeing test scores, the inverse crime, or methods scored by different metric code.
+
+If the project-audit skill is installed, record the six checks on the rented node as the run-through page that
 project-audit `references/mapping-and-walkthrough.md` W3 describes, so the device and throughput on the page are real.

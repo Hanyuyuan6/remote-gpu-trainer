@@ -320,6 +320,9 @@ before launch; disclose the off-band torch version with results.
 
 ### 7.y Console API, Jupyter channel, transfers (as of 2026-09)
 
+- **Ready-made: `scripts/autodl_console.js`** (list, powerOff, powerOn). Paste it into the browser tool's JavaScript
+  runner in the logged-in console tab and call one helper; take a screenshot only when a call fails and the page
+  itself has to show why. The rules below still hold, above all: never boot to find out whether a GPU is free.
 - **Drive the console through its API, not screenshots.** In the logged-in console tab, the page's own
   token (localStorage `token`, sent as the `Authorization` header; never print or store it) authorizes
   `POST /api/v1/instance` (list: status, `ssh_port`, free GPUs `gpu_idle_num` / `gpu_all_num`) and `POST /api/v1/instance/power_on` /
