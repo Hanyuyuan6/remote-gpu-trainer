@@ -88,7 +88,7 @@ The skill drives `torchrun`, `accelerate` and DeepSpeed rather than replacing th
 
 ## Contributing
 
-Outside contributions get merged: [PR #6](https://github.com/Hanyuyuan6/remote-gpu-trainer/pull/6) by [@hector25](https://github.com/hector25) added teardown and billing gotchas for RunPod, vast.ai and Lambda. A new gotcha needs a known root cause, a reproduction or a clear mechanism, and a source. Write it as symptom → cause → fix (the full bar is in [`references/self-improvement.md`](references/self-improvement.md)), add a scenario to `evals/cases.jsonl`, and run `python3 evals/run_evals.py`. Keep examples generic: no real project names, hosts, IPs or keys. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+Outside contributions get merged: [PR #6](https://github.com/Hanyuyuan6/remote-gpu-trainer/pull/6) by [@hector25](https://github.com/hector25) added teardown and billing gotchas for RunPod, vast.ai and Lambda. A new gotcha needs a known root cause, a reproduction or a clear mechanism, and a source. Write it as symptom → cause → fix (the full bar is in [`references/self-improvement.md`](references/self-improvement.md)), add a scenario to `evals/cases.jsonl`, and run `python3 evals/run_evals.py`. Keep examples generic: no real project names, hosts, IPs or keys. Report vulnerabilities privately, as [SECURITY.md](https://github.com/Hanyuyuan6/remote-gpu-trainer/blob/main/SECURITY.md) describes.
 
 <details>
 <summary><b>For AI agents</b>: install and confirm</summary>
