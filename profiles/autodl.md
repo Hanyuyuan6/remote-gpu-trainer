@@ -342,6 +342,22 @@ before launch; disclose the off-band torch version with results.
   - First contact with no tunnelled node: a GitHub Codespace hop (`ssh -o "ProxyCommand=gh codespace ssh -c <name>
     -- -W %h:%p" -p <port> root@<host>`) while its free monthly quota lasts (used up on 2026-11-15, after which it
     answers HTTP 402), or a phone hotspot as in the next item.
+- **A fresh instance's tunnel name, without a hotspot (measured 2026-11-24/25).** On a network that passes
+  only port 443, the console's file-storage list (port 7007, TLS reset) and JupyterLab (8443) never load, so the
+  console cannot show a new tunnel name. Have each node's tunnel hook also publish its name on the region's
+  shared file storage; from any running node in the same region, `ls /root/autodl-fs/tunnel-names/` lists
+  directories named `autodl-container-<instance id>--<tunnel name>--<UTC time>`, and the host is
+  `<tunnel name>.trycloudflare.com`. This needs one running node in that region: before shutting down the
+  last one, leave a no-GPU-mode node on (about ¥0.10/h) as the relay, or the next first boot needs one
+  hotspot read.
+- **Do not push big files up a quick tunnel.** Uploads through it ran at about 52 KB/s (61 MB in 18 minutes)
+  while pulls were normal; move data by cloning with the data disk or by downloading on the node.
+- **Plan by measured time per job, not by card type.** Two clones of the same vGPU-48GB type trained 1.45×
+  apart: the job was launch-bound (CPU-issued kernels) and the host CPUs differed. A queue script that rereads
+  the plan at every pickup lets a newly booted node take work without moving jobs.
+- **A network switch has a fixed close.** Whoever asks the user to change networks says in the same message the
+  exact condition for switching back (for example "as soon as the tunnel name is read", or "after the pull is
+  verified and the instance is off") and says so again the moment it is met, unprompted.
 - **An SSH handshake timeout: relay first, change networks only as a fallback.** When the console shows the target
   instance as 「运行中」 (running) and the SSH address was read live from its row, but a direct connection stalls in
   the `banner exchange`, the operator's network is filtering SSH: go through the port-443 tunnel above (the user

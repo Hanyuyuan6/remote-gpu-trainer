@@ -3,26 +3,17 @@
 [![evals](https://github.com/Hanyuyuan6/remote-gpu-trainer/actions/workflows/evals.yml/badge.svg)](https://github.com/Hanyuyuan6/remote-gpu-trainer/actions/workflows/evals.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Train on rented GPUs with your coding agent, without losing checkpoints or paying for idle machines.**
+**Give your coding agent an experiment and a budget. It runs the experiment on rented GPUs, unattended, and brings back results that hold up.**
 
-English · [中文简介](#中文简介)
+English · [中文](#中文)
 
-Renting a GPU is the easy part. The costly surprises come later: a teardown that deletes the only copy of your checkpoints, a "stopped" machine that keeps billing, a job that looks busy but went wrong hours ago.
+remote-gpu-trainer is an [Agent Skill](https://agentskills.io) for Claude Code, Codex, Cursor, Gemini CLI and GitHub Copilot. You approve the goal, the budget and the kind of machine once. The agent rehearses the job on your CPU, then launches it on the machine as a run that finishes and powers off on its own. It checks the numbers the way a reviewer would and verifies the checkpoints it delivers before the machine is released. It asks you again only when cost, protocol, scope or publication would change, or before a step that cannot be undone.
 
-remote-gpu-trainer is an [Agent Skill](https://agentskills.io) for Claude Code, Codex and other coding agents. It lets your agent launch, monitor, resume and stop training on AutoDL, RunPod, vast.ai, Lambda, Paperspace, four other Chinese GPU clouds or any machine you can SSH into, and bring back checkpoints that are verified, not just copied.
-
-## What it prevents
-
-- **Losing checkpoints at teardown.** Releasing an AutoDL instance or terminating a RunPod Pod deletes its disk. The agent releases nothing until every file has been read back somewhere independent, hashed, loaded and re-scored, and you have said yes.
-- **Paying for idle machines.** A stopped RunPod Pod bills its volume at twice the running rate, a stopped vast.ai instance bills its disk indefinitely, and `sudo shutdown` on Lambda leaves the meter running. The skill knows which action actually stops each meter.
-- **Silent timers.** AutoDL releases a stopped instance after 15 days, data disk included, and RunPod and vast.ai can delete instances and storage when your balance runs out. The agent tells you about these the first time you use a platform.
-- **Runs that look alive but are not learning.** A live process and a scrolling log are not health. Status reports compare the metric with a reference run at the same epoch and say how old the data is.
-- **OOM, NaN, hangs and all-zero metrics.** OOM on step 2, NaN after a precision change, one crashed rank hanging the rest, a resume that restarts at epoch 0, a starved GPU, mAP stuck at zero while the loss falls: each is looked up by symptom, with its root cause and fix.
-- **Numbers that are not real.** Before a result is reported, the agent states the seed, changes one variable at a time, checks for leakage and decides whether a gap is a bug, a real effect or noise.
+It works on AutoDL, RunPod, vast.ai, Lambda, Paperspace, four other Chinese GPU clouds, and any machine you can SSH into, your own included.
 
 ## Install
 
-**Let your agent do it.** Paste this into Claude Code, Codex, Cursor, Gemini CLI or GitHub Copilot:
+Paste this into your coding agent:
 
 ```text
 Install the remote-gpu-trainer agent skill. Read
@@ -31,72 +22,82 @@ and follow its "For AI agents" section for this host. Then tell me
 where you installed it and how you confirmed it loaded.
 ```
 
-**Or clone it yourself.** For Claude Code:
+Or clone it yourself, into `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for the other hosts:
 
 ```sh
-git clone https://github.com/Hanyuyuan6/remote-gpu-trainer.git \
-  ~/.claude/skills/remote-gpu-trainer
+git clone https://github.com/Hanyuyuan6/remote-gpu-trainer.git ~/.claude/skills/remote-gpu-trainer
 ```
 
-For Codex, Cursor, Gemini CLI or GitHub Copilot:
+Then ask in plain words; the skill loads when the task matches.
 
-```sh
-git clone https://github.com/Hanyuyuan6/remote-gpu-trainer.git \
-  ~/.agents/skills/remote-gpu-trainer
-```
-
-To update, run `git -C ~/.claude/skills/remote-gpu-trainer pull --ff-only`, or the same with the `~/.agents/skills` path.
-
-To check that it works, ask your agent: *"On AutoDL, what happens to my data disk if I shut the instance down, and what if I release it?"* The right answer: shutting down (关机) keeps the disk, but a stopped instance is released automatically after 15 days; releasing (释放) deletes the disk, and only `/root/autodl-fs` survives.
-
-## Use it
-
-Ask in plain language; the skill loads when the task matches. For example:
-
-- "Train `configs/base.yaml` on my AutoDL instance, watch it, and pull the best checkpoint back when it finishes."
-- "My RunPod spot Pod was interrupted at epoch 12. Resume it without losing progress."
-- "Run these four ablations in parallel on four vast.ai instances."
+- "Train `configs/base.yaml` on AutoDL within ¥300 and bring back the best checkpoint."
+- "Run these four ablations in parallel and tell me which differences are real."
+- "My RunPod spot Pod died at epoch 12. Resume it without losing progress."
 - "The loss went NaN after I switched to bf16. Find out why."
 - "I'm done on Lambda. Pull everything back, verify it, and tell me what `terminate` will delete."
 
-To call it by name, type `/remote-gpu-trainer` in Claude Code or `$remote-gpu-trainer` in Codex.
+## What the agent does differently
 
-## How it works
+### The run finishes without you
 
-remote-gpu-trainer is a skill, not a CLI or an SDK: a `SKILL.md` your agent loads, plus reference docs and script templates it opens only when a step needs them. It works over SSH and, where a platform has one, its CLI or API; there is no service to host.
+A paid GPU should never sit idle waiting for a chat reply. So before the agent asks you anything, the node is already working through its own chain: a health probe, a start gate, a dead-man timer that shuts it down if the job overruns, the run, and power-off. Checkpoints go to durable storage, and the same command resumes from the latest one. One watcher per run wakes the agent only for a real change: the run ends, stalls, needs your decision or reaches an agreed check-in. Its status line puts the metric next to a reference run at the same epoch and says how old the data is, because a live process is not proof that the model is learning.
 
-1. **Learn the platform first.** The agent reads one platform profile and tells you its conveniences and danger clocks, such as AutoDL's one-click SSH key setup and its 15-day release timer.
-2. **Rehearse before renting.** The exact launch command runs locally on CPU with tiny data, through every stage switch, save, validation, test and export, so a broken script fails before the meter starts.
-3. **Launch so it survives.** The job runs detached in a fresh run directory and checkpoints atomically to storage that outlives the instance. The same command resumes from the latest checkpoint.
-4. **Monitor without a chat open.** The job completes on the box by itself. One bounded watcher per run wakes the agent only when something material changes.
-5. **Verify before anything is destroyed.** Checkpoints are read back somewhere independent and checked by file list, size, SHA-256, safe load and recomputed metrics.
-6. **Stop the meter, with your approval.** Shutdown and release are separate decisions, and the agent uses the action that actually stops billing on that platform.
+### Problems surface while they are cheap
 
-The same discipline continues after the run. A green run is not a trustworthy result: the agent states seeds and determinism settings, changes one variable per comparison, probes leakage, fairness and variance, and treats a matching hash, a safe load and a fresh evaluation as three separate proofs. Each finished run closes into an immutable `export/<run-id>`, and `scripts/reconcile.py` flags any number in your paper, slides or README that has drifted from the evidence file.
+The exact launch command first runs on CPU with tiny data, through every stage switch, save, validation, test and export. On one real batch, `scripts/preflight_audit.py` checks that raw inputs are finite and of order 0.1 to 1, and that each normalization module's input spread is at least ten times its eps. Before the long run, the agent times about 50 steps and fixes the data pipeline if the GPU spends more than a fifth of its time waiting for data. Independent runs get their own machines and run in parallel.
 
-## Platforms
+### A finished run is not yet a result
+
+Before an experiment whose numbers go into a paper, the agent spends about 30 minutes on five checks: the data boundaries, one sample traced end to end, that the model actually learns, that the metric is scored correctly, and that the command about to run delivers every condition the paper promises. Afterwards it states seeds, changes one variable at a time when it attributes a cause, gives competing methods the same tuning budget, and probes leakage and variance. A matching hash proves the file is the same, a safe load proves the checkpoint is intact, and a fresh evaluation proves the metric; none stands in for another. `scripts/reconcile.py` checks the metric values quoted in your paper or slides against the evidence file.
+
+### Nothing is lost, leaked or billed by surprise
+
+Releasing a machine usually deletes its disk. The agent releases nothing until the checkpoints it delivers have been read back somewhere independent, hashed, loaded and re-scored, and you have said yes. It also knows which action actually stops the meter on each platform:
 
 | Platform | What stops the meter | Watch out for |
 |---|---|---|
 | AutoDL | Shut down (关机) stops GPU billing and keeps the disks | A stopped instance is released after 15 days; release (释放) deletes the data disk |
-| RunPod | `terminate`; only a Network Volume survives | A stopped Pod bills its volume at 2× and may restart with zero GPUs |
-| vast.ai | `destroy`, which deletes everything | A stopped instance bills its disk indefinitely; bandwidth bills in every state |
+| RunPod | `terminate`; only a Network Volume survives, and it keeps billing | A stopped Pod bills its volume at 2× and may restart with zero GPUs |
+| vast.ai | `destroy`; a separate volume survives and bills until deleted | A stopped instance bills its disk indefinitely; bandwidth bills in every state |
 | Lambda | `terminate`, which wipes the local NVMe | No stop state; `sudo shutdown` keeps billing; NFS bills until deleted |
 | Paperspace | Shutting down stops compute only | Storage, public IPs and snapshots bill until destroyed |
 | Gpushare, Matpool, Featurize, LanRui | Differs per platform | Gpushare releases a stopped instance after 10 days; LanRui bills the data disk while stopped |
-| Any SSH machine | You, by hand | Nothing reclaims a forgotten machine; it bills around the clock |
+| Any rented SSH machine | You, by hand | Nothing reclaims a forgotten machine; it bills around the clock |
 
-The SSH profile also covers Slurm, Kubernetes and Colab or Kaggle as short differences, and a machine you own gets its own profile: no meter, same discipline. Each fact carries the date it was verified, and the agent re-checks the provider's current docs before any irreversible step.
+Before any billing or teardown step, the agent re-reads the provider's current docs. Keys and tokens stay in environment variables or files and reach the machine through stdin, never through a command line, a log or a shared disk.
 
-## For AI agents
+## What's inside
 
-This section is for the coding agent doing the install. Work through the steps in order, then report back to the user. If you are a person, the prompt under [Install](#install) is all you need.
+```text
+SKILL.md      the lifecycle (run, verify, deliver) and a router to the rest
+profiles/     per-platform facts, from launch and storage to teardown and billing
+references/   training failures by symptom (OOM, NaN, hangs, resume, speed),
+              remote operations, checks on results
+scripts/      GPU health, resumable transfer, pull verification,
+              pre-flight audit, number reconciliation
+evals/        scenarios that CI checks on each push to main
+```
 
-### 1. Find your skills directory
+The agent starts from `SKILL.md` and opens only the profile and references that the current step needs.
 
-You usually know which host you are. If not, check the environment: Claude Code sets `CLAUDECODE=1` and Gemini CLI sets `GEMINI_CLI=1` in the shells they start. Otherwise, ask the user.
+## Status and limits
 
-| Host (linked to its docs) | User skills directory |
+Only the AutoDL profile comes from the author's own runs. The other profiles are built from official documentation, community reports and gotchas that contributors hit on live machines. On every push to main and every pull request, CI checks that each scenario in [`evals/cases.jsonl`](evals/cases.jsonl) still points to its answer. In a smoke test on 2026-09-15, 15 scenarios went to fresh agents starting from `SKILL.md`, and all 15 reached a correct, specific answer within two hops ([results](evals/RESULTS.md)).
+
+The skill drives `torchrun`, `accelerate` and DeepSpeed rather than replacing them. It does not compare prices across clouds or fail over spot instances; use SkyPilot or dstack for that, and this skill so that the run they recover resumes real progress.
+
+## Contributing
+
+Outside contributions get merged: [PR #6](https://github.com/Hanyuyuan6/remote-gpu-trainer/pull/6) by [@hector25](https://github.com/hector25) added teardown and billing gotchas for RunPod, vast.ai and Lambda. A new gotcha needs a known root cause, a reproduction or a clear mechanism, and a source. Write it as symptom → cause → fix (the full bar is in [`references/self-improvement.md`](references/self-improvement.md)), add a scenario to `evals/cases.jsonl`, and run `python3 evals/run_evals.py`. Keep examples generic: no real project names, hosts, IPs or keys. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+
+<details>
+<summary><b>For AI agents</b>: install and confirm</summary>
+
+Work through these steps in order, then report to the user.
+
+#### 1. Find the skills directory
+
+| Host | User skills directory |
 |---|---|
 | [Claude Code](https://code.claude.com/docs/en/skills) | `~/.claude/skills/` |
 | [OpenAI Codex](https://learn.chatgpt.com/docs/build-skills) | `~/.agents/skills/` |
@@ -104,14 +105,14 @@ You usually know which host you are. If not, check the environment: Claude Code 
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/skills.md) | `~/.agents/skills/` |
 | [GitHub Copilot](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills) | `~/.agents/skills/` |
 
-Hosts that share a directory need only one copy. Cursor and VS Code also read `~/.claude/skills/`, so a Claude Code install covers them too. At user level, Claude Code reads only `~/.claude/skills/` and Codex only `~/.agents/skills/`, so if the user runs both, install into both. For any other host, use the user-level skills directory from its own docs. Cloud agents, such as Claude Code cloud sessions and Cursor Cloud Agents, do not read these local folders.
+If you are unsure which host you are, Claude Code sets `CLAUDECODE=1` and Gemini CLI sets `GEMINI_CLI=1` in the shells they start; otherwise ask. At user level, Claude Code reads only `~/.claude/skills/` and Codex only `~/.agents/skills/`, so a user of both needs both copies. Cursor and VS Code also read `~/.claude/skills/`. Cloud agents do not read these local folders.
 
-### 2. Install or update
+#### 2. Install or update
 
-Set `SKILLS_DIR` from the table, then run this block. It clones on the first run and fast-forwards on later runs, so it is safe to repeat.
+This block clones on the first run and fast-forwards after, so it is safe to repeat.
 
 ```sh
-SKILLS_DIR="$HOME/.agents/skills"
+SKILLS_DIR="$HOME/.agents/skills"   # "$HOME/.claude/skills" for Claude Code
 if [ -d "$SKILLS_DIR/remote-gpu-trainer/.git" ]; then
   git -C "$SKILLS_DIR/remote-gpu-trainer" pull --ff-only
 else
@@ -120,118 +121,32 @@ else
 fi
 ```
 
-- For Claude Code, set `SKILLS_DIR="$HOME/.claude/skills"`.
-- Keep the folder name exactly `remote-gpu-trainer`. The Agent Skills spec requires it to match the skill's `name`.
-- If a non-empty folder of that name exists but is not a git clone, `git clone` stops with an error. Ask the user before replacing that folder.
-- Without git, download `https://github.com/Hanyuyuan6/remote-gpu-trainer/archive/refs/heads/main.tar.gz`, extract it into the skills directory, and rename `remote-gpu-trainer-main` to `remote-gpu-trainer`.
-- Do not edit the installed copy. Project facts belong in the project's own instructions or memory, and a proposed fix goes to the user first, then upstream as a pull request.
+Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec requires it to match the skill's `name`. If a non-empty folder of that name exists and is not a git clone, ask the user before replacing it. Without git, download `https://github.com/Hanyuyuan6/remote-gpu-trainer/archive/refs/heads/main.tar.gz`, extract it into the skills directory and rename `remote-gpu-trainer-main` to `remote-gpu-trainer`. Keep project facts in the project's own instructions rather than in the installed copy; a fix worth sharing goes upstream as a pull request once the user agrees.
 
-### 3. Confirm it loaded
+#### 3. Confirm it loaded
 
-Run the bundled check. It needs only Python 3 and reads files without changing anything:
+`python3 "$SKILLS_DIR/remote-gpu-trainer/evals/run_evals.py"` needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C <install path> rev-parse --short HEAD`.
 
-```sh
-python3 "$HOME/.agents/skills/remote-gpu-trainer/evals/run_evals.py"
-```
+</details>
 
-For Claude Code, use the `~/.claude/skills` path. The check should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm that the host itself sees the skill:
+## 中文
 
-- **Claude Code**: run `/skills` and look for `remote-gpu-trainer`. If `~/.claude/skills/` did not exist when the session started, run `/reload-skills` first.
-- **Codex**: type `$` or `/skills` and look for `remote-gpu-trainer`. If it is missing, restart Codex.
-- **Gemini CLI**: run `/skills list`, and `/skills reload` if the skill is missing.
-- **VS Code**: type `/skills` in chat to open the skills menu.
-- **Cursor and other hosts**: look in the host's skill list, and restart the host if the skill is missing.
+**把实验和预算交给编程 agent，它在租来的 GPU 上无人值守地跑完，带回经得起推敲的结果。**
 
-Tell the user the install path and the commit, from `git -C <install path> rev-parse --short HEAD`.
+remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Cursor、Gemini CLI 和 GitHub Copilot。目标、预算和机型你批一次，agent 先在本机 CPU 上把启动命令完整预演一遍，再开机、启动；节点自己跑完、自己关机，不需要开着对话守着。跑完以后，它像审稿人一样核对数字，并在释放机器之前把要交付的 checkpoint 核验一遍。只有花费、实验协议、范围或要发布的内容会变，或者要做撤不回的操作时，它才会再问你。
 
-### 4. Read in this order
+- 不用守着：在 agent 问你任何问题之前，节点已经自己走完健康检查、启动检查、超时自动关机的定时器、训练和关机。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
+- 问题出在还便宜的时候：先在 CPU 上走完每一次保存、验证和导出；用一个真实 batch 检查原始输入有限、量级在 0.1 到 1，每个归一化模块的输入离散程度至少是 eps 的十倍；正式长跑之前先测约 50 步，GPU 超过两成的时间在等数据，就先修数据管道；互不依赖的 run 分到不同机器上并行。
+- 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做五项预检；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
+- 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
 
-1. `SKILL.md`: the mission, the consequence levels and the resource router.
-2. Exactly one `profiles/<platform>.md`, for the machine the user trains on. On first contact with that platform, tell the user what its "Surface to the user" block lists.
-3. On a rented machine, `references/run-remote/principles.md`, then only the current phase of `references/run-remote/lifecycle_checklist.md`. On a machine the user owns, the matching file under `references/run-local/`.
+支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。国内网络的常见问题，比如 AutoDL 学术加速、HF 镜像、只放行 443 端口时怎么连 SSH，都有现成的处理步骤。
 
-Load nothing else up front. When a problem appears, follow the router in `SKILL.md` to one reference. When a node is rented, heavy compute, such as training, inference or `torchrun`, runs on that node; on the user's machine, run only the CPU rehearsal and static checks.
-
-### 5. Hard rules
-
-1. **Never destroy data before the checkpoints are safe.** Release, terminate, destroy, delete, overwrite, and any stop that wipes a disk (a RunPod container disk, for one) all wait until you have read the checkpoints back into an independent location (the user's machine or another node) and checked the exact file list, sizes and SHA-256, a safe load, and every reported metric recomputed. Then ask the user and wait for an explicit yes.
-2. **Ask before spending money or doing anything irreversible.** That covers renting or resizing, any new paid scope and deleting data. Shutdown and release are separate decisions. Re-check the provider's current docs before a billing or teardown action.
-3. **Keep secrets out of sight.** Never put a key or token in a command, a log, a shared disk, a cloud sandbox or this repository. Refer to it by its environment-variable name or file path, and move it to the box through stdin.
-4. **Trust artifacts, not log lines.** A "done" line, a green spinner or a running process is not evidence. Check the files, hashes and metrics.
-
-## What's inside
-
-```text
-remote-gpu-trainer/
-├── SKILL.md          entry point and router
-├── profiles/         one file per platform
-├── references/
-│   ├── run-remote/   lifecycle, monitoring, transfer, 44 gotchas
-│   ├── run-local/    a machine you own
-│   ├── training/     184 entries: OOM, NaN, hangs, resume, speed
-│   ├── verifying/    is the number real?
-│   └── delivering/   figures and tables from one evidence layer
-├── scripts/          launch, health, transfer and verify tools
-└── evals/            structural scenarios checked in CI
-```
-
-Every profile has the same eight sections, from launch and storage survival to teardown and billing, so a platform you have never used reads like one you know. Every money-affecting fact carries a `verified YYYY-MM` stamp.
-
-A few of the scripts:
-
-- `gpu_health.sh` catches a dead or throttling GPU (Xid 48 or 79, crushed clocks) before you pay for hours on it.
-- `download_loop.sh` pulls directory by directory with `rsync --partial`, so a dropped connection resumes instead of starting over.
-- `build_pull_manifest.py` and `verify_local.py` bind a pull to an exact file list with SHA-256, then load each checkpoint safely, with `weights_only=True` by default. `verify_local.py` needs PyTorch.
-- `reconcile.py` reports numbers that have drifted from the evidence file, and `check_staleness.py` lists platform facts whose `verified` stamp is more than six months old.
-- `run_one.sh.template` wraps a launch, with an optional dead-man timer that powers off a forgotten AutoDL instance.
-
-### Companion skills
-
-The skill is self-contained. Where a separate skill deepens a step, it names one: [superpowers](https://github.com/obra/superpowers) for verification before completion and parallel dispatch, and [Hugging Face skills](https://github.com/huggingface/skills) for the `hf` CLI and Trackio. It also mentions two of the author's skills that are not published here, `research-artifact-hygiene` and `mirror-research-artifacts`. All of them are optional: without one, the agent does the equivalent step with its own tools.
-
-## Verification status
-
-Only the AutoDL profile comes from the author's hands-on use. The other rental profiles are built from official documentation and community reports, plus gotchas that contributors hit on live runs. The skill re-checks the provider's current docs before any irreversible step, and `scripts/check_staleness.py` lists every `verified` stamp older than six months.
-
-CI runs every structural scenario in [`evals/cases.jsonl`](evals/cases.jsonl) on every push and pull request to `main`; each checks that the answer to a realistic problem is still where the skill says it is. On 2026-09-15 the maintainer also gave 15 of them to fresh Claude Opus 5 subagents, starting from `SKILL.md`: all 15 reached a correct, specific answer within two hops. These are author-run smoke tests, not a benchmark; the runs are in [`evals/RESULTS.md`](evals/RESULTS.md).
-
-## When not to use it
-
-- **Multi-cloud price-shopping and automatic spot failover.** Use SkyPilot or dstack for that, then this skill to make your code resume correctly, so their recovery lands on real progress.
-- **Replacing your launcher.** It drives `torchrun`, `accelerate` and DeepSpeed; it does not replace them.
-- **Long-term archives.** It closes each run into a validated export. Durable mirrors and restores belong to a separate tool.
-
-## Contributing
-
-Issues and pull requests are welcome, and outside contributions have been merged: [PR #6](https://github.com/Hanyuyuan6/remote-gpu-trainer/pull/6) by [@hector25](https://github.com/hector25) added teardown and billing gotchas for RunPod, vast.ai and Lambda. The issue templates cover bugs, new gotchas, new platform profiles and platform-fact corrections.
-
-A new gotcha needs a known root cause, a reproduction or a clearly mechanistic explanation, and a reason other users would hit it too. Write it as symptom → root cause → fix, with a source; the full bar is in [`references/self-improvement.md`](references/self-improvement.md). Add a scenario to [`evals/cases.jsonl`](evals/cases.jsonl) and run `python3 evals/run_evals.py` before you open the pull request. Keep every example generic: no real project names, hostnames, IPs, ports or keys.
-
-## Security
-
-Report vulnerabilities privately through **Security → Advisories → Report a vulnerability** on this repository, not in a public issue, and never include a live secret. Details are in [SECURITY.md](https://github.com/Hanyuyuan6/remote-gpu-trainer/blob/main/SECURITY.md).
-
-## Disclaimer
-
-remote-gpu-trainer is an independent community project. It is not affiliated with, endorsed by or sponsored by AutoDL, RunPod, vast.ai, Lambda, Paperspace, DigitalOcean or any other platform named here; product names are used only to identify them. Platform facts were correct on their `verified` date, and platforms change prices, billing actions and limits, so check the current official docs before you rely on a billing or teardown fact. The software is provided as is, under the MIT License, without warranty.
-
-## 中文简介
-
-remote-gpu-trainer 是一个 Agent Skill：让 Claude Code、Codex 等编程 agent 在租用的 GPU 上启动、监控、续训和停止训练，并把校验过的 checkpoint 取回本地或另一台节点。支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。
-
-它主要解决这些问题：
-
-- **释放 = 删数据**：释放实例会连数据盘一起删除，没拉回的 checkpoint 就没了。释放前，agent 会把 checkpoint 读回到独立位置，核对文件清单、大小和 SHA-256，加载并重算指标，再等你确认。
-- **关机 ≠ 安全停放**：AutoDL 关机 15 天后自动释放，只有 `/root/autodl-fs` 能保留；RunPod、vast.ai 停机后磁盘照样计费。
-- **看着在跑，其实没在学**：进程还在、日志在刷，不等于训练正常；状态汇报会对照参考 run 在同一 epoch 的指标。
-- **OOM、NaN、卡死、指标全零**：按症状查原因和修法，训练排障条目共 184 条。
-- **国内网络**：AutoDL 的 `network_turbo` 学术加速、HF 镜像、Xet 大文件下载不走镜像等问题，都有现成的处理步骤。
-
-安装：Claude Code 克隆到 `~/.claude/skills/remote-gpu-trainer`；Codex、Cursor、Gemini CLI、GitHub Copilot 克隆到 `~/.agents/skills/remote-gpu-trainer`。命令见 [Install](#install)；也可以把那段提示词贴给你的 agent，让它按 [For AI agents](#for-ai-agents) 一节自己装好。
+安装：把 [Install](#install) 里那段提示词贴给你的 agent；或者克隆到 `~/.claude/skills/remote-gpu-trainer`（Claude Code）或 `~/.agents/skills/remote-gpu-trainer`（其他 agent）。
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Yuyuan Han.
+MIT; see [LICENSE](LICENSE). Copyright (c) 2026 Yuyuan Han. This is an independent project, not affiliated with any platform named here.
 
 ## Citing
 

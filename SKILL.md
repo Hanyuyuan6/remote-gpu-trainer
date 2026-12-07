@@ -44,7 +44,7 @@ Classify the next consequence, not the noun used in a handoff:
 One consequence gets one assurance chain. Reuse accepted immutable evidence; never nest generic approval
 packages or make a reviewer re-approve read-only diagnosis. Execution permission is not task authority, but an
 already authorized bounded outcome carries through non-overwriting diagnosis, tests, parsing, hashes, and
-same-scope repair. Re-ask only when cost, irreversibility, protocol, publication, or target scope actually changes.
+same-scope repair. Re-ask only when cost, irreversibility, protocol, publication, or target scope actually changes. Ask for a paid launch once, as a class: the goal, the budget cap and the acceptable instances (for example any idle machine of the same GPU class in the region). Write the user's words into the state file, then switch instances inside that class without asking again.
 
 **A research-protocol gate may only fail closed when passing it would make a reported number wrong.** Before writing or
 honouring one, name the claim it protects. Split leakage, checkpoint/config mismatch, metric-definition drift,
