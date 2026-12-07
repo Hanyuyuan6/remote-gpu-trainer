@@ -125,7 +125,7 @@ Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec require
 
 #### 3. Confirm it loaded
 
-`python3 "<install path>/evals/run_evals.py"` needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C <install path> rev-parse --short HEAD`.
+`python3 "<install path>/evals/run_evals.py"` (an absolute path: `~` inside quotes is not expanded) needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C "<install path>" rev-parse --short HEAD`.
 
 </details>
 
