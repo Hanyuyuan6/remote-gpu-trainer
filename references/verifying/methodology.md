@@ -263,7 +263,7 @@ The same probes that catch honest bugs also expose and deter the rest of the spe
 
 **honest bug → negligence (didn't check) → QRP (cherry-pick seed / p-hack / HARKing / selective reporting) → FFP (fabrication / falsification / plagiarism).**
 
-This skill mainly catches **bugs + negligence**, but **test-set tuning (§4), unfair comparison (§5), hidden seeds / no-variance (§9), a one-off-CLI ghost number (§11), and a truncated-axis or hidden-failure plot (§10)** are exactly the QRP/FFP tells. Operating rule for anything integrity-relevant: **disclose it, or don't claim it.** HARKing (presenting a post-hoc finding as a priori) and file-drawering failed seeds are QRPs even when every number is real. Figure duplication/splicing → §10 visual check; citation/attribution integrity → `citation-hygiene`.
+This skill mainly catches **bugs + negligence**, but **test-set tuning (§4), unfair comparison (§5), hidden seeds / no-variance (§9), a one-off-CLI ghost number (§11), and a truncated-axis or hidden-failure plot (§10)** are exactly the QRP/FFP tells. Operating rule for anything integrity-relevant: **disclose it, or don't claim it.** HARKing (presenting a post-hoc finding as a priori) and file-drawering failed seeds are QRPs even when every number is real. Figure duplication/splicing → §10 visual check; citation/attribution integrity → `nature-academic-search` (引用核验).
 
 ## Red flags — STOP
 

@@ -131,6 +131,10 @@ consumer evidence. Current explicit authority still determines the provider acti
 
 - **Dead-man timer at boot** where shutdown keeps disks (AutoDL 关机): set `DEADMAN_SECONDS` (planned runtime × 1.5
   + pull window) for `scripts/run_one.sh.template`; after pull and hash checks, shut down and read back the stop.
+- **Budget ending before the validation plateau**: put a monitor checkpoint early enough for the user to answer before
+  the training budget ends; if the run, or any arm of a comparison, is still climbing on its validation curve there,
+  tell the user the curve, the estimated extra budget and its cost. If the user adds budget, extend the run and re-arm
+  the dead-man timer so the end-of-budget shutdown does not cut it.
 - **Shutdown** may stop compute while preserving provider disks; it does not imply release.
 - **Release/terminate/destroy** may delete storage or continue billing differently; verify current provider
   facts from its profile and obtain current L3 authority.
@@ -166,6 +170,10 @@ and `scripts/reconcile.py` for synthesis rules and cross-document drift. Keep so
 separate. This skill never invents ground truth or GT-derived metrics; no-GT hardware retains finite-forward rows
 and applicable prediction/overlay visuals with metrics declared not applicable.
 Lead the user-facing result with usable artifacts and verified status, then residuals and a compact evidence index.
+A results page for the author keeps 主线／旁证／缺口 sections: `scripts/reconcile.py --page <page> --ledger <state head>`
+(or `--evidence` rows with `"pipeline": "mainline" | "legacy" | "side"`) reports old-configuration numbers outside
+旁证 and missing sections, report-only (exit 1 = findings). Without a ledger, give the state head a 「主线与证据」
+item with one indented sub-item per point: `- <point>｜主线：<numbers>｜旧配置：<numbers>｜缺口：<text>`.
 Receipts, failed attempts, and internal control versions stay under the trust area, not in the product structure.
 
 ## Resource router

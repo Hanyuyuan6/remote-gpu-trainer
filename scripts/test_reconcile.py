@@ -129,5 +129,101 @@ class TestReconcile(unittest.TestCase):
         self.assertEqual([], reconcile.reconcile(evidence, [paper]))
 
 
+# Provenance mode. The defect shape: the state head already split mainline and old-configuration
+# results, yet the page quoted old-configuration numbers inside the mainline sections. All numbers
+# and names below are invented.
+STATE_HEAD = """# 状态头
+- 目标：示例。
+- 主线与证据（新管线；旧配置单列）：
+  - 主线：示例网络，测试 21.37 / 0.412。
+  - ① 编码器｜主线：换浅编码器 −0.66 dB（3 种子）｜旧配置：去掉跳连 −1.74/−1.18 dB
+  - ② 损失｜主线：只用 L1 −1.52 dB｜缺口：只跑种子 0
+- 当前步：写结果页。
+"""
+
+PAGE = """# 结果页
+
+## 一　编码器
+
+**主线上已做（新管线）：**
+
+- 换浅编码器低 0.66 dB，三个种子同号。{extra}
+
+<details><summary>旁证（旧配置：老模型；只作旁证，不和主线的数并算）</summary>
+<ul><li>去掉跳连低 1.74、1.18 dB。</li></ul>
+</details>
+
+**缺口：**只用 L1 只跑种子 0。
+"""
+
+
+class TestResultsPage(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.head = self.dir / "STATE-HEAD.md"
+        self.head.write_text(STATE_HEAD, encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def page(self, extra: str = "", text: str = PAGE, name: str = "RESULTS.md") -> Path:
+        path = self.dir / name
+        path.write_text(text.replace("{extra}", extra), encoding="utf-8")
+        return path
+
+    def run_cli(self, *args: str) -> tuple[int, dict]:
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = reconcile.main([*args, "--json"])
+        return code, json.loads(out.getvalue())
+
+    def test_legacy_numbers_in_the_side_section_pass(self) -> None:
+        code, report = self.run_cli("--page", str(self.page()), "--ledger", str(self.head))
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["misplaced"], [])
+        self.assertEqual(report["sections"], {"main": True, "side": True, "gap": True})
+        self.assertEqual(report["ledger"]["legacy"], 2)
+
+    def test_ledger_legacy_number_quoted_in_the_mainline_section_is_misplaced(self) -> None:
+        page = self.page(extra="去掉跳连低 1.74 dB。")
+        code, report = self.run_cli("--page", str(page), "--ledger", str(self.head))
+        self.assertEqual(code, 1)
+        self.assertEqual([(m["number"], m["section"]) for m in report["misplaced"]], [("1.74 dB", "main")])
+        self.assertIn("STATE-HEAD.md:5", report["misplaced"][0]["why"])
+
+    def test_old_configuration_cue_outside_the_side_section_is_misplaced(self) -> None:
+        # A number the ledger does not carry, still announced as an old-configuration result.
+        page = self.page(extra="旧配置里「去掉归一化只低 0.23 dB」的结论在新管线上不成立。")
+        code, report = self.run_cli("--page", str(page), "--ledger", str(self.head))
+        self.assertEqual(code, 1)
+        self.assertEqual([m["number"] for m in report["misplaced"]], ["0.23 dB"])
+        self.assertIn("0.23 dB", [u["number"] for u in report["unlabelled"]])
+
+    def test_page_without_the_three_sections_is_reported(self) -> None:
+        page = self.page(text="# 结果页\n\n换浅编码器低 0.66 dB；去掉跳连低 1.74 dB。\n")
+        code, report = self.run_cli("--page", str(page), "--ledger", str(self.head))
+        self.assertEqual(code, 1)
+        self.assertEqual(report["sections"], {"main": False, "side": False, "gap": False})
+        self.assertEqual([m["number"] for m in report["misplaced"]], ["1.74 dB"])
+
+    def test_html_table_columns_and_evidence_ledger(self) -> None:
+        evidence = _write_evidence(self.dir, [
+            {"id": "C1", "pipeline": "mainline", "evidence": [{"metric": "psnr", "value": 21.3742}]},
+            {"id": "C2", "pipeline": "legacy", "evidence": [{"metric": "psnr", "value": 18.0563}]},
+        ])
+        html = ("<h2>主线</h2><table><tr><th>点</th><th>主线上已做</th><th>旧配置旁证</th><th>缺口</th></tr>"
+                "<tr><td>编码器</td><td>PSNR 21.37 dB</td><td>旧编码器 18.06 dB</td><td>—</td></tr></table>{extra}")
+        code, report = self.run_cli("--page", str(self.page(text=html, name="RESULTS.html")), "--evidence", str(evidence))
+        self.assertEqual((code, report["misplaced"]), (0, []), report)
+        moved = self.page(extra="<p>新旧对比：PSNR 18.06 dB。</p>", text=html, name="RESULTS.html")
+        code, report = self.run_cli("--page", str(moved), "--evidence", str(evidence))
+        self.assertEqual(code, 1)
+        self.assertEqual([m["number"] for m in report["misplaced"]], ["18.06 dB"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
