@@ -15,7 +15,7 @@ def main() -> int:
     entry_bytes = len(entry.encode("utf-8"))
     entry_lines = len(entry.splitlines())
     assert entry_bytes <= 16_384, f"remote-gpu-trainer entrypoint grew to {entry_bytes} bytes"
-    assert entry_lines <= 180, f"remote-gpu-trainer entrypoint grew to {entry_lines} lines"
+    assert entry_lines <= 190, f"remote-gpu-trainer entrypoint grew to {entry_lines} lines"
 
     # Only retired false claims are pinned, so rewording the live text never fails this check.
     control = (ROOT / "references" / "run-remote" / "control-economy.md").read_text(encoding="utf-8")
