@@ -333,26 +333,23 @@ before launch; disclose the off-band torch version with results.
   Before paying for an instance, make one time-bounded SSH attempt from the network you will work on to a
   gateway port you already know (`ssh -o ConnectTimeout=10 -p <port> <host> true`); one connection at a time,
   since bursts get the address refused. If it stalls, open a port-443 path first, then rent:
-  - **A Cloudflare quick tunnel on the node** (the working way since 2026-11-15; no account, no secret): the node
-    runs `cloudflared` and connects out; the local machine logs in with `ssh -o "ProxyCommand=cloudflared access
-    ssh --hostname %h" root@<name>.trycloudflare.com`. The name is random at every tunnel start, so the node
-    writes it to a file; to survive a power cycle, restart the tunnel from a boot hook and publish the new name
-    where the local machine can read it (for example a private repository branch written with a node-only deploy
-    key that is deleted after use). A tunnelled node is also a jump host to any other AutoDL node, because the
-    regional SSH gateways answer from inside the network; that covers a fresh instance's first login. Measured
-    from a campus network: about 2 MB/s per stream, capped by the campus downlink. Only these SSH connections use
-    the tunnel; the local machine's other traffic and public IP stay unchanged.
-  - First contact with no tunnelled node: a GitHub Codespace hop (`ssh -o "ProxyCommand=gh codespace ssh -c <name>
-    -- -W %h:%p" -p <port> root@<host>`) while its free monthly quota lasts (used up on 2026-11-15, after which it
-    answers HTTP 402), or a phone hotspot as in the next item.
-- **A fresh instance's tunnel name, without a hotspot (measured 2026-11-24/25).** On a network that passes
-  only port 443, the console's file-storage list (port 7007, TLS reset) and JupyterLab (8443) never load, so the
-  console cannot show a new tunnel name. Have each node's tunnel hook also publish its name on the region's
-  shared file storage; from any running node in the same region, `ls /root/autodl-fs/tunnel-names/` lists
-  directories named `autodl-container-<instance id>--<tunnel name>--<UTC time>`, and the host is
-  `<tunnel name>.trycloudflare.com`. This needs one running node in that region: before shutting down the
-  last one, leave a no-GPU-mode node on (about ¥0.10/h) as the relay, or the next first boot needs one
-  hotspot read.
+  - **A named Cloudflare tunnel** (`scripts/autodl_tunnel_node.sh install` on the node, `scripts/autodl_tunnel.sh
+    ssh nXXX.<domain>` on the Mac; in use since 2026-12-04). One remotely managed tunnel in the account; its token
+    sits on the region's shared disk (`AUTODL_TUNNEL_TOKEN_FILE`, with `gateways.txt` beside it), so every node
+    that boots in the region joins as a replica with no manual step. Each fixed name `nXXX.<domain>` is routed to
+    that instance's gateway port `connect.<region>.seetacloud.com:PORT`, so it survives power cycles and clones;
+    a Cloudflare Access app gates every name (the Mac's service token from the keychain service
+    `AUTODL_CF_ACCESS_SERVICE`, sent only to names under `AUTODL_CF_ACCESS_DOMAIN` or the keychain account `domain`). A replica must reach a gateway: GPU-mode RTX PRO 6000 containers reach none
+    (2026-12-04), so with only such cards running keep a no-GPU-mode node on (about ¥0.10/h) as the replica. The
+    boot hook in `/etc/profile.d` must not be named `zz-*`: AutoDL's boot-time `init.py` deletes those (found
+    2026-12-14). Both loops run `--protocol http2` (Mac → node 2 MB: 13 s, against 77 s over QUIC). `ps` inside the
+    container does not show the loops; read the logs (`autodl_tunnel_node.sh status`).
+  - **A quick tunnel, as the fallback only** (`cloudflared tunnel --protocol http2 --url ssh://localhost:22`, the
+    same script's first loop): no account, but a random name at every start. Read it from the region's shared
+    disk (`scripts/autodl_tunnel_fs_name.sh install`; from any running node, `ls /root/autodl-fs/tunnel-names/`
+    gives `<container hostname>--<tunnel name>--<UTC time>`). A tunnelled node is a jump host to every other
+    AutoDL node, a fresh instance's first login included (`autodl_tunnel.sh jump <name> <gateway> <port>`). Creation is rate-limited per egress IP (429); the loop
+    backs off 120 s. Measured from a campus network: about 2 MB/s per stream.
 - **Do not push big files up a quick tunnel.** Uploads through it ran at about 52 KB/s (61 MB in 18 minutes)
   while pulls were normal; move data by cloning with the data disk or by downloading on the node.
 - **Plan by measured time per job, not by card type.** Two clones of the same vGPU-48GB type trained 1.45×
@@ -361,18 +358,7 @@ before launch; disclose the off-band torch version with results.
 - **A network switch has a fixed close.** Whoever asks the user to change networks says in the same message the
   exact condition for switching back (for example "as soon as the tunnel name is read", or "after the pull is
   verified and the instance is off") and says so again the moment it is met, unprompted.
-- **An SSH handshake timeout: relay first, change networks only as a fallback.** When the console shows the target
-  instance as 「运行中」 (running) and the SSH address was read live from its row, but a direct connection stalls in
-  the `banner exchange`, the operator's network is filtering SSH: go through the port-443 tunnel above (the user
-  changes nothing). Ask the user to switch to a phone hotspot only when no tunnel or hop is available, then make
-  one time-bounded SSH retry to the same address; a success over the
-  hotspot supports only "the original network path is involved", not a specific firewall or platform fault.
-  Either way, verify the remote instance's identity and real CUDA execution. On the hotspot fallback, shut idle
-  instances down while the user switches and state the hotspot's data use from what this run actually
-  transfers; if the first deployment completes over the hotspot, install and self-test the Bucket mailbox below
-  right away, and once the self-test passes tell the user the hotspot can go off, because control and data then
-  both go through Hugging Face. Without a passing mailbox, say unprompted that they can switch back to the
-  original Wi-Fi once results are pulled back and verified and the instance is shut down.
+- **An SSH handshake timeout with the instance 「运行中」: use the port-443 tunnel; a phone hotspot is the last resort**, and proves only that the original network path is involved; either way verify the instance's identity and real CUDA execution.
 - **The web copy succeeds but the browser tool's virtual clipboard is empty.** Paste the non-sensitive SSH
   command into an input box you control in the same browser's native UI, read it there, then clear the box
   (measured 2026-10: this recovered the address). Never paste a password into a visible box, and never use

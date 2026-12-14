@@ -5,8 +5,8 @@ Each row: a **fresh agent** was given the skill root and one scenario `prompt` f
 SKILL.md documents** (no grep, no tree search), and graded on whether it reached a correct, specific answer
 covering the scenario's `must_cover` points within ~2 hops of `SKILL.md`.
 
-**How to weight this.** The runs were made by the maintainer, as Claude Opus 5 subagents dispatched from a
-Claude Code session, one run per scenario, on the canonical prompt wording — author-run smoke evals, not a
+**How to weight this.** The runs were made by the maintainer, as subagents dispatched from one agent session,
+one run per scenario, on the canonical prompt wording — author-run smoke evals, not a
 neutral benchmark, not a multi-model sweep, and no paraphrased or adversarial prompts. They prove **routing and
 retrieval inside the skill**, not the truth of platform facts on a live box (only the AutoDL profile is
 hands-on; see the README's Verification status).
@@ -38,7 +38,7 @@ structural-only guards unless their `agentic` field records a run.
 
 ## Known gaps
 
-- Single run per scenario, one model family; no Haiku/Sonnet/Opus sweep and no paraphrased prompts.
+- Single run per scenario, one model family; no sweep across model sizes and no paraphrased prompts.
 - No live-platform validation of the facts the agent retrieves.
 - An earlier 15/15 run (2026-06) was recorded against the pre-2026-08 hub layout and is superseded by the
   table above.

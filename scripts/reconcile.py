@@ -238,7 +238,7 @@ def reconcile(
 
 # --------------------------------------------------------------------------------------------
 # Provenance mode (--page): is every number on the author's results page labelled mainline or
-# legacy, and does every old-configuration number sit in the 旁证 section?
+# legacy, and does every old-configuration number sit in the side-evidence section?
 # --------------------------------------------------------------------------------------------
 _PNUM = re.compile(r"(?<![A-Za-z0-9_.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![0-9])")
 _PUNIT = re.compile(r"[ \t]*(dB|pp|%|％|×(?![0-9])|倍|周|个百分点|percentage points?|points?)(?![A-Za-z])")

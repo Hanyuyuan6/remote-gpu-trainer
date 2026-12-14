@@ -44,7 +44,7 @@ Classify the next consequence, not the noun used in a handoff:
 One consequence gets one assurance chain. Reuse accepted immutable evidence; never nest generic approval
 packages or make a reviewer re-approve read-only diagnosis. Execution permission is not task authority, but an
 already authorized bounded outcome carries through non-overwriting diagnosis, tests, parsing, hashes, and
-same-scope repair. Re-ask only when cost, irreversibility, protocol, publication, or target scope actually changes. Ask for a paid launch once, as a class: the goal, the budget cap and the acceptable instances (for example any idle machine of the same GPU class in the region). Write the user's words into the state file, then switch instances inside that class without asking again.
+same-scope repair. Re-ask only when cost, irreversibility, protocol, publication, or target scope actually changes. Ask for a paid launch once per session: the goal and the total budget; record the user's words in the state file, then pick and start GPUs inside that total without asking. A larger total, a new goal or a new session gets one confirming sentence.
 
 **A research-protocol gate may only fail closed when passing it would make a reported number wrong.** Before writing or
 honouring one, name the claim it protects. Split leakage, checkpoint/config mismatch, metric-definition drift,
@@ -92,8 +92,9 @@ Action economics, authority retirement, capacity semantics, and exact-chain regr
 7. Prove every fail-closed input EXISTS before renting, not after booting. Enumerate what the runner refuses
    to start without (per-checkpoint resolved config, dataset bundle provenance, prepared manifest) and locate
    each on the mirror, locally, and on the node. A smoke test proves the box runs, not that the run has inputs.
-8. Independent runs get their own box, in parallel — a serial queue on one machine is a choice. One writer per
-   GPU still holds: parallel means more machines, never two writers on one. Say which runs are independent first.
+8. Independent runs get their own box, in parallel; a serial queue needs a written reason, and a platform limit
+   not seen on the console is none. One writer per GPU still holds: parallel means more machines, never two on one.
+   Say which runs are independent first.
 9. Route big transfers by measured speed: time a small probe on the node↔HF leg and on this machine's leg, take the
    faster; a hop here is staging only — upload, read back, delete, note it in the receipt.
 

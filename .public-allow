@@ -1,0 +1,7 @@
+# The hosts this skill installs into and maps primitives for, their docs domain, and GPT-2 as a model;
+# model-use words stay flagged
+chatgpt
+claude
+claude code
+codex
+gpt-2

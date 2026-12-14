@@ -253,7 +253,7 @@ definition, every marker path, the "first command on reconnect." Two durable har
 
 - **One waiter per live run.** Superseding a run → cancel its old waiter with the current host's
   watcher/task-control capability first (Claude Code: `TaskStop` or dismiss the task chip; other hosts:
-  use their actual cancellation mechanism, never assume the Claude primitive exists).
+  use their actual cancellation mechanism, never assume the Claude Code primitive exists).
 - **Match watcher lifetime to the wait.** A multi-hour wait needs a verified product/OS watcher plus a stall
   detector. Session-bound monitors may disappear on resume even when labelled persistent; after any resume,
   **check remote ground truth directly** (tmux ls / squeue, `grep DONE log`, `nvidia-smi`) before re-arming one.
