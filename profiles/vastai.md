@@ -19,7 +19,7 @@ local_nvme: host-dependent
 One-line purpose: rent a marketplace GPU as a **Docker image on a third-party host**, run a spot-resumable
 job, and **copy results off before `destroy`** — the only verb that stops the full meter.
 
-> **Surface to the user up front (principle #10):** ⚠️ Danger clocks — a **`stop`ped instance bills its disk FOREVER** (only `destroy` stops the full meter, and `destroy` deletes everything); **bandwidth/egress bills continuously**, host-priced. Risk — rent only **verified, high-reliability** hosts with a direct port (an unverified host can vanish mid-run); cloud-sync works even while stopped (§5), the cleanest durable target.
+> **Surface to the user up front:** ⚠️ Danger clocks — a **`stop`ped instance bills its disk FOREVER** (only `destroy` stops the full meter, and `destroy` deletes everything); **bandwidth/egress bills continuously**, host-priced. Risk — rent only **verified, high-reliability** hosts with a direct port (an unverified host can vanish mid-run); cloud-sync works even while stopped (§5), the cleanest durable target.
 
 Universal gotchas are NOT restated here — see `references/run-remote/gotchas_universal.md`. Spot cadence math and
 atomic-resume live in `references/run-remote/spot-resilience.md`.
@@ -33,8 +33,8 @@ ID**, **host-priced bandwidth (not free by fiat)**, and **first-class, abrupt in
 
 **Entry points** (all equivalent): web console (`cloud.vast.ai`), the `vastai` CLI / Python SDK, the REST
 API (`https://console.vast.ai/api/v1/...`, Bearer token), and SSH into the running container. The CLI is the
-orchestration surface: `pip install vastai`, then `vastai set api-key $VAST_API_KEY` (env-var name only —
-never inline the key).
+orchestration surface: `pip install vastai`; it reads `VAST_API_KEY` from the environment. `vastai set
+api-key` would put the key on a command line.
 
 **Env contract — the Docker image IS the env.** A bare VM is not offered by default; the create call MUST
 specify `--image` (e.g. `pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime`). **CUDA version is whatever the
@@ -66,7 +66,7 @@ a fat image stuck in `Loading` is the slow-download symptom (VAST13).
 is a different number) lists the new instance `running`, and an in-container
 `nvidia-smi` (via `--onstart-cmd` or first SSH) shows the expected GPU with a CUDA that matches the image.
 
-## 2. STORAGE MODEL  *(survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 Three tiers; the persistence + region story is the single biggest divergence from AutoDL — **there is no
 region-wide shared FS** to sync to. (verified docs.vast.ai/.../storage/types 2026-06)
@@ -95,7 +95,7 @@ host-dependent** (whatever the host's Docker storage driver gives) — `df -i` p
 AutoDL-style platform constant.
 
 → **verify:** before any teardown, `vastai copy <id>:/path/to/ckpt local:/path/to/local` exits 0 (or
-`vastai cloud copy` completes) AND the local artifact loads (`scripts/verify_local.py`).
+`vastai cloud copy` completes) AND the copy matches by SHA-256 and loads.
 
 ## 3. NETWORK
 
@@ -130,13 +130,13 @@ frontmatter is `free_egress: host-dependent`, not `true`.
 
 **China relevance: none at the platform level.** No China datacenters, no `/etc/network_turbo` equivalent, no
 built-in HF mirror. The HF-unreachable problem still exists at the *workload* level from some hosts, but the
-fix is the job's **own** `HF_ENDPOINT=https://hf-mirror.com` / `hf_transfer`, not a platform script — see
-`references/run-remote/gotchas_universal.md` (HF download) for the resumable-download ladder.
+fix is the job's **own** `HF_ENDPOINT=https://hf-mirror.com` with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`, not a platform script —
+see `references/run-remote/china-network.md` §3 for the resumable-download ladder.
 
 → **verify:** `ssh <alias> 'echo ok'` over the **direct** endpoint, then a 1-file `vastai copy` round-trip
 exits 0.
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 vast.ai's **interruptible** rentals are a **live continuous-bid auction** — the cheap-GPU core of the
 platform ("can reduce costs by fifty percent or even more"), far more first-class than anything on AutoDL.
@@ -171,7 +171,7 @@ atomic temp→fsync→rename resume → `references/run-remote/spot-resilience.m
 → **verify:** kill-and-resume drill — `vastai stop instance <id>` then `start`; the job resumes from the last
 checkpoint step, not epoch 0.
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+## 5. TEARDOWN / BILLING 
 
 This is the most error-prone section — be precise. (verified docs.vast.ai/.../reference/billing +
 .../manage-instances 2026-06)
@@ -196,10 +196,10 @@ This is the most error-prone section — be precise. (verified docs.vast.ai/.../
 - **Poll-loop cost trap:** a status-poll loop with no timeout/error check will loop forever while the
   instance keeps accruing disk + bandwidth charges. Bound every poll loop with `timeout` + an exit check.
 
-**Teardown Iron Law — vast.ai clause.** NO `destroy` until checkpoints are **copied off-box AND verified by
-load** — either `vastai copy`-ed to local (`scripts/verify_local.py` reports 100% OK) or `vastai cloud copy`
+**Before teardown.** NO `destroy` until checkpoints are **copied off-box AND verified by
+load** — either `vastai copy`-ed to local (hashes match) or `vastai cloud copy`
 confirmed, with the copy's exit status checked (VAST2) — the teardown gate passes
-(`references/run-remote/lifecycle_checklist.md` Phase 5), and the user has **explicitly approved** the
+(`SKILL.md` step 9), and the user has **explicitly approved** the
 cost-affecting action. Because `destroy` deletes the disk and there is **no shared FS to fall back on**, the
 confirmation gate matters more here, not less.
 
@@ -313,31 +313,25 @@ egress-surcharge) live in `references/run-remote/gotchas_universal.md` — not r
 - **Confirm the GPU is really attached:** in `onstart` / first SSH run `nvidia-smi` and
   `python -c "import torch; print(torch.cuda.is_available(), torch.version.cuda)"` — `False`/CPU-only ⇒ VAST5
   (image CUDA > host driver) or no-GPU container (`gotchas_universal.md` U31).
-- **Detect a stuck download inside the box:** `du -sh ~/.cache/huggingface/hub` over time (no growth = stalled
+- **Detect a stuck download inside the box:** `du -sh "$HF_HOME/hub"` over time (no growth = stalled
   HF pull), `df -h /` (filling = active download) and `df -i /` (inodes), then the resumable-download ladder
-  in `gotchas_universal.md` (HF). A fat-image stall *before* SSH is visible only via `vastai show logs`.
+  in `references/run-remote/china-network.md` §3. A fat-image stall *before* SSH is visible only via `vastai show logs`.
 - **Find the real external ports / SSH target:** `vastai show instance <id>` lists the port map and
   `vastai ssh-url <id>` prints the connection string — never assume port 22 is reachable (VAST6).
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for vast.ai:
+For `scripts/node_run.sh.template`:
 
-```bash
-# DATA_DIR — data + (only) checkpoint mount; NOTHING survives destroy, so durable = off-box copy-out/cloud-sync
-DATA_DIR=/workspace              # container disk; survives stop, bills forever, GONE on destroy
-DURABLE_DIR=off-box              # no destroy-surviving mount: vastai copy / vastai cloud copy before destroy (§5)
-# PROXY_HOOK — none at platform level (no /etc/network_turbo). HF mirror is the JOB's own env if needed:
-PROXY_HOOK=''                    # set HF_ENDPOINT=https://hf-mirror.com in the job env only if a host can't reach HF
-# CRED_FILE — empty: vast's key is the VAST_API_KEY env var, not a file. WANDB_API_KEY/HF_TOKEN also arrive via env.
-CRED_FILE=""                     # no cred FILE on disk → run_one's [ -n "$CRED_FILE" ] guard skips the cat; VAST_API_KEY + WANDB_API_KEY/HF_TOKEN injected via env at create, NOT into the image or onstart-cmd
-# SCRATCH — what to prune (disk is fixed-size, non-resizable → prune aggressively)
-SCRATCH='latest.pth periodic-*.pth *.tmp ~/.cache/huggingface/hub/blobs'  # keep only best + tiny eval JSONs
-# HF_HOME — redirect cache off the small root onto the data disk
-HF_HOME=/workspace/.cache/huggingface
-# DETACH — durable relaunch is onstart.sh, NOT tmux (tmux dies on container restart/spot-resume)
-DETACH='/root/onstart.sh'        # re-runs on every container start; tmux only for an attached SSH session
+```sh
+CODE=/workspace/<project>/code
+RUNS=/workspace/<project>/runs       # survives a stop, which bills forever; gone on destroy: copy out first (§5)
+PY=python                            # the image's
+SETUP=:
+STOP_CMD=:
+export HF_HOME=/workspace/.cache/huggingface
 ```
 
-**Secrets note:** inject `WANDB_API_KEY` / `HF_TOKEN` via **env vars at create**, never baked into the Docker
-image layers or the 16 KB `--onstart-cmd` (both are stored by the platform — VAST11).
+Relaunch from `/root/onstart.sh`, which runs at every container start; tmux dies with a restart. The disk cannot grow, so
+keep only the best checkpoint and the resume anchor. Pass `WANDB_API_KEY` and `HF_TOKEN` as environment variables at
+create time, never in the image or the `--onstart-cmd` (VAST11).

@@ -1,7 +1,6 @@
 # Spot / Preemption Resilience
 
-The deep form of **principle #8** (`references/run-remote/principles.md`) for the 50–90 %-cheaper
-spot/preemptible/interruptible tier — per-platform grace windows, the cadence formula with a worked number,
+For the 50–90 % cheaper spot, preemptible or interruptible tier: per-platform grace windows, the cadence formula with a worked number,
 the atomic-write resume recipe and a commented Python skeleton — all of it serving one rule: checkpoint full
 state to durable storage on a Young/Daly timer, load latest unconditionally on startup, write atomically, and
 treat the preemption signal only as an opportunistic last flush.
@@ -104,14 +103,14 @@ filesystem (and, unlike `os.rename`, overwrites atomically on Windows too), so:
 3. `os.replace("latest.pt.tmp", "latest.pt")` — the swap is all-or-nothing.
 4. Keep the previous `latest.pt` until the new one is committed; a kill at any point leaves one intact file.
 
-**Checkpoint to the platform's DURABLE location, not local scratch** (principle #4). A managed replacement
+**Checkpoint to the platform's DURABLE location, not local scratch**. A managed replacement
 node is *fresh* — anything not on a cloud bucket / network volume / shared FS is gone. On a marketplace box
 where local disk persists across a pause, still mirror to durable storage at intervals.
 
 **Load-latest UNCONDITIONALLY on startup.** Use the *same code path* for first launch (no checkpoint →
 start fresh) and every restart-after-preemption (checkpoint exists → resume). This is what makes the job
 idempotent: the **identical launch command** run any number of times converges to the same end state, which
-is exactly what makes principle #7's "retry the identical config" actually resume progress instead of
+is exactly what makes retrying the identical config actually resume progress instead of
 restarting from zero.
 
 URLs: [Check-N-Run, arXiv](https://arxiv.org/pdf/2010.08679),
@@ -143,27 +142,27 @@ snapshot restores state.
 
 ## 5. Python checkpoint/resume skeleton
 
-Read this for the algorithm; adapt into the training script. The shape is platform-agnostic — only
-`DURABLE_DIR` changes per profile (§8 SCRIPT OVERRIDES).
+Read this for the algorithm; adapt into the training script. `scripts/node_run.sh.template` sets `RUN_DIR` for each job,
+under `RUNS`, which must lie on a disk that survives (profile §2 and §8).
 
 ```python
 import os, random, signal, time
 import numpy as np
 import torch
 
-DURABLE_DIR = os.environ["DURABLE_DIR"]   # profile-supplied bucket/FS/volume mount, NOT local scratch
-CKPT = os.path.join(DURABLE_DIR, "latest.pt")
+CKPT = os.path.join(os.environ["RUN_DIR"], "latest.pt")   # on a disk that survives, NOT local scratch
 CKPT_EVERY_ITERS = 400                     # = round_down(Young/Daly W / sec_per_iter); see section 2
 
 def save_full_state(model, opt, sched, epoch, step):
     """Atomic write: tmp -> fsync -> os.replace. A kill at any point leaves one intact file."""
+    kind, keys, *rest = np.random.get_state()   # keys as a list: torch.load (weights_only) refuses a NumPy array
     state = {
         "model": model.state_dict(),
         "opt": opt.state_dict(),
         "sched": sched.state_dict(),
         "epoch": epoch, "step": step,        # resume the exact position, not the epoch start
         "rng_python": random.getstate(),
-        "rng_numpy": np.random.get_state(),
+        "rng_numpy": (kind, keys.tolist(), *rest),
         "rng_torch": torch.get_rng_state(),
         "rng_cuda": torch.cuda.get_rng_state_all(),
     }
@@ -209,10 +208,9 @@ def train(model, opt, sched, dataloader, total_epochs):
             if step % CKPT_EVERY_ITERS == 0 or _preempted["flag"]:
                 save_full_state(model, opt, sched, epoch, step)
                 if _preempted["flag"]:
-                    return                   # grace window may be ~0s; exit cleanly after the flush
+                    raise SystemExit(75)     # saved, not finished: an exit of 0 would mark the job DONE
 ```
 
 Verify the resume path before trusting it: kill the process mid-epoch, relaunch the *identical* command,
-and confirm step/epoch/loss continue rather than reset (this is the `references/verifying/methodology.md`
-reproducibility check, applied to preemption). Trust the **loaded** checkpoint, not the "resumed" log line
-(principle #3).
+and confirm step/epoch/loss continue rather than reset (what goes wrong: C12–C16 in
+`references/training/checkpoint-resume.md`). Trust the **loaded** checkpoint, not the "resumed" log line.

@@ -16,7 +16,7 @@ this verbatim; it is identical across every CN platform.
 |---|---|---|
 | **PyPI** | `pip config set global.index-url <url>` or `pip install -i <url> pkg` | Tsinghua TUNA `https://pypi.tuna.tsinghua.edu.cn/simple` · Aliyun `https://mirrors.aliyun.com/pypi/simple` · USTC `https://pypi.mirrors.ustc.edu.cn/simple` |
 | **conda** | channels in `~/.condarc` (TUNA Anaconda) | `https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/main` + `.../free` + the `cloud/` channels (pytorch, conda-forge) |
-| **HuggingFace** | `export HF_ENDPOINT=https://hf-mirror.com` | drop-in reverse proxy — identical repo IDs, identical `hf download` / `from_pretrained` calls |
+| **HuggingFace** | `export HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_IMPLICIT_TOKEN=1` | drop-in reverse proxy — identical repo IDs, identical `hf download` / `from_pretrained` calls |
 | **Alt model hub** | ModelScope CLI / SDK | `pip install modelscope`; `modelscope download <id>` or `snapshot_download(id, ...)` — often hosts the same Qwen / GLM / Llama weights domestically |
 
 **Never send an HF token to a mirror.** `huggingface_hub` sends `HF_TOKEN` or the cached login token as an
@@ -36,17 +36,16 @@ TUNA Anaconda `https://mirrors.tuna.tsinghua.edu.cn/help/anaconda/`; ModelScope 
 ## 2. Env switchboard + the import-time trap
 
 Everything below is **environment variables only** — no code edits. Export them once per shell (or bake
-them into `scripts/setup-china-mirrors.sh`, §5) before anything that touches the wire.
+them into the node script's `SETUP`) before anything that touches the wire.
 
 ```bash
 # --- mirror routing ---
 export HF_ENDPOINT=https://hf-mirror.com           # MUST precede any HF import (see trap below)
+export HF_HUB_DISABLE_IMPLICIT_TOKEN=1             # or a cached login goes to the mirror
 # --- caches OFF the small reset-on-release system disk, ONTO the data disk ---
 export HF_HOME=/path/to/datadisk/hf                 # parent for hub/, datasets/, etc.
 export HF_HUB_CACHE=/path/to/datadisk/hf/hub        # the model-blob cache specifically
 export MODELSCOPE_CACHE=/path/to/datadisk/modelscope
-# --- keep hf_transfer OFF on flaky CN links (see §3) ---
-export HF_HUB_ENABLE_HF_TRANSFER=0
 ```
 
 **The import-time trap — `HF_ENDPOINT` is read once, at import.** `huggingface_hub` / `transformers` /
@@ -56,16 +55,16 @@ international endpoint and every download hits the slow path. Two safe forms:
 
 ```bash
 # Inline on the command — the env is set before the interpreter starts:
-HF_ENDPOINT=https://hf-mirror.com python train.py
+HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_IMPLICIT_TOKEN=1 python train.py
 # Or export in the wrapper, ABOVE any python invocation:
-export HF_ENDPOINT=https://hf-mirror.com   # then later: python -m src.train ...
+export HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_IMPLICIT_TOKEN=1   # then later: python -m src.train ...
 ```
 
 **Cache redirect — why it matters.** Most CN images pair a tiny reset-on-release system disk with a larger
 persistent data disk. Left at defaults, `~/.cache/huggingface` lands on the system disk and either fills it
 (crashing downloads) or is **wiped on restart** on platforms where `/root` is ephemeral. Redirecting
 `HF_HOME` / `HF_HUB_CACHE` / `MODELSCOPE_CACHE` onto the data disk ties model storage to the same
-disk-budget discipline as checkpoints (principle #5; survival matrix in each profile).
+disk-budget discipline as checkpoints (survival matrix in each profile).
 
 Source: HF-Mirror `https://hf-mirror.com/`; ModelScope client
 `https://github.com/modelscope/modelscope_hub`.
@@ -75,20 +74,21 @@ Source: HF-Mirror `https://hf-mirror.com/`; ModelScope client
 Bulk weight pulls are the prototypically flaky step on a CN link — a stall is **not** a permanent failure,
 and every tier below accumulates progress across kills. Escalate by file size and instability.
 
-**Tier 1 — `hf download <repo> --resume-download` (default).**
+**Tier 1 — `hf download <repo>` (default).**
 Writes partial blobs as `*.incomplete`; re-running the identical command resumes from the byte offset. Best
-for single repos under ~10 GB. Wrap in a `timeout … && break` retry loop so a stall self-recovers:
+for single repos under ~10 GB. Wrap in a `timeout` retry loop so a stall self-recovers:
 
 ```bash
 #!/usr/bin/env bash
 set -u
 for _ in $(seq 1 20); do
-  timeout 600 hf download "$REPO" --local-dir "$DIR" --resume-download && break
+  timeout 600 hf download "$REPO" --local-dir "$DIR" && exit 0
   echo "stall, retrying (progress is saved)"; sleep 5
 done
+exit 1
 ```
 
-(Underlying verbs are `hf download --resume-download` and `hf cache verify`; an installed
+(Underlying verbs are `hf download` and `hf cache verify`; an installed
 `huggingface-skills:hf-cli` may supply them, while this self-contained ladder wraps them with
 CN-mirror routing + stall-retry.)
 
@@ -114,11 +114,8 @@ snapshot_download("Org/Model", local_dir="/path/to/datadisk/model")
 Note: ModelScope writes a plain directory and does **not** populate the HF cache, so
 `from_pretrained("Org/Model")` won't find it — point the load at the local dir.
 
-**`hf_transfer` caution — keep `HF_HUB_ENABLE_HF_TRANSFER=0` on flaky CN networks.**
-`hf_transfer` is a Rust accelerator that helps on fast, stable links, but it has a **documented
-hang-with-no-error** in exactly the unstable-bandwidth conditions CN ops hit — the download wedges with no
-progress and no exception, defeating every retry loop above. Leave it **off** by default on any CN box;
-only enable it once a route is verified fast and stable.
+**`hf_transfer` is gone.** huggingface_hub 1.0 removed it, and `HF_HUB_ENABLE_HF_TRANSFER` does nothing there. With an
+older version leave it off: on an unstable link it hangs without an error, and only the `timeout` above ends it.
 
 Source: hf CLI resume `https://github.com/huggingface/huggingface_hub/issues/3580`; hf_transfer hang
 `https://github.com/huggingface/hf_transfer/issues/30`; ModelScope download
@@ -128,8 +125,7 @@ Source: hf CLI resume `https://github.com/huggingface/huggingface_hub/issues/358
 
 **The highest-value gotcha in this file.** A Clash / VPN proxy added to reach `huggingface.co`
 **simultaneously breaks every domestic mirror** — `pip`, the TUNA index, ModelScope, intra-cloud OSS all
-get routed out through an overseas exit node, producing `ProxyError` or multi-minute stalls (principle #7:
-a proxy speeds ONE route and slows the others).
+get routed out through an overseas exit node, producing `ProxyError` or multi-minute stalls (a proxy speeds ONE route and slows the others).
 
 **Symptom** → after exporting `http_proxy`/`https_proxy` to fix HF, `pip install` and ModelScope downloads
 hang or raise `ProxyError`, while `huggingface.co` now works.
@@ -139,17 +135,18 @@ overseas and back.
 quirks:
 
 - **Leading-dot domains, no `*` wildcards.** `requests` honors `no_proxy` but does **not** expand `*` — use
-  `.modelscope.cn` (leading dot matches the domain and all subdomains), never `*.modelscope.cn`.
+  `.modelscope.cn` (leading dot matches the domain and all subdomains), never `*.modelscope.cn`. `httpx`, which huggingface_hub uses since 1.0, takes a leading dot
+  for subdomains only, so `hf-mirror.com` stands without one.
 - **Set BOTH `no_proxy` and `NO_PROXY`.** Different libraries read different casings; set both to the same
   value.
 - **List `127.0.0.1` AND `localhost`.** They are distinct entries; omitting either lets a loopback call
   (TensorBoard, a local API) get proxied.
-- **`pip` ignores `no_proxy` for its own connections** — pass `pip install --proxy ""` to force pip onto the
-  direct route regardless of an inherited proxy env.
+- **`pip` honors `no_proxy` too**; `--proxy ""` does not switch an inherited proxy off. To go fully direct, unset the proxy
+  variables for that command.
 
 ```bash
 # Only export this WHEN a proxy is present (see below):
-DOMESTIC=".tuna.tsinghua.edu.cn,.aliyun.com,.aliyuncs.com,.ustc.edu.cn,.modelscope.cn,.tencentyun.com"
+DOMESTIC="hf-mirror.com,.tuna.tsinghua.edu.cn,.aliyun.com,.aliyuncs.com,.ustc.edu.cn,.modelscope.cn,.tencentyun.com"
 export no_proxy="127.0.0.1,localhost,${DOMESTIC}"
 export NO_PROXY="$no_proxy"
 ```
@@ -167,8 +164,8 @@ Source: requests `no_proxy` `https://github.com/psf/requests/issues/4871`; no_pr
 
 **Pick the cheapest route that reaches the weights, in order:**
 
-1. **hf-mirror first** — `HF_ENDPOINT=https://hf-mirror.com`. Drop-in, same repo IDs, no proxy, no
-   `no_proxy` to manage. Default for everything.
+1. **hf-mirror first** — the two exports of §2. Drop-in, same repo IDs, no proxy, no
+   `no_proxy` to manage. Default for public files; private repos use the official endpoint (§1).
 2. **ModelScope** if the model is absent on the mirror or the mirror route is flaky — same Qwen / GLM /
    Llama weights domestically, Tier-3 resume, no GFW crossing.
 3. **`hfd.sh`** for any single file > 10 GB on a stable-but-slow link — aria2 multi-connection.
@@ -179,11 +176,7 @@ Source: requests `no_proxy` `https://github.com/psf/requests/issues/4871`; no_pr
 **Never** reach for a proxy by reflex: it is the slowest, most fragile option and the one that breaks
 everything else. Mirror → alt hub → multi-connection → proxy, in that order of preference.
 
-**Ship `scripts/setup-china-mirrors.sh`** — the orchestrator `scp`s it onto the box and `source`s it on
-first connect. It bakes §1 (PyPI + conda mirrors), §2 (the four env switches + cache redirect off the
-system disk), and the §3 default (`HF_HUB_ENABLE_HF_TRANSFER=0`) into one idempotent step, leaving the §4
-proxy block commented out (added only on the rare proxy branch). Author it with `#!/usr/bin/env bash` +
-`set -u`, forward-slash paths, and **no unquoted `|` inside any `grep`** (see
-`references/run-remote/monitoring_patterns.md` §0, fact 4).
+On first connect run §1 (PyPI and conda mirrors) and §2 (the environment switches and the cache redirect) as one block;
+leave the §4 proxy out until a download needs it.
 
 Source: HF-Mirror `https://hf-mirror.com/`; ModelScope `https://github.com/modelscope/modelscope_hub`.

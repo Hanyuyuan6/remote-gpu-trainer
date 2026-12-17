@@ -7,7 +7,7 @@
 
 English · [中文](#中文)
 
-remote-gpu-trainer is an [Agent Skill](https://agentskills.io) for Claude Code, Codex, Cursor, Gemini CLI and GitHub Copilot. You approve the goal, the budget and the kind of machine once. The agent rehearses the job on your CPU, then launches it on the machine as a run that finishes and powers off on its own. It checks the numbers the way a reviewer would and verifies the checkpoints it delivers before the machine is released. It asks you again only when cost, protocol, scope or publication would change, or before a step that cannot be undone.
+remote-gpu-trainer is an [Agent Skill](https://agentskills.io) for Claude Code, Codex, Cursor, Gemini CLI and GitHub Copilot. You approve the goal, the budget and the kind of machine once. The agent rehearses the job on your CPU, then launches it on the machine as a run that finishes on its own. On AutoDL, where a stop ends the GPU bill and keeps the disks, the machine then powers itself off; elsewhere the agent ends the rental once the results are verified and you agree. It checks the numbers the way a reviewer would and verifies the checkpoints it delivers before the machine is released. It asks you again only when cost, protocol, scope or publication would change, or before a step that cannot be undone.
 
 It works on AutoDL, RunPod, vast.ai, Lambda, Paperspace, four other Chinese GPU clouds, and any machine you can SSH into, your own included.
 
@@ -40,11 +40,11 @@ Then ask in plain words; the skill loads when the task matches.
 
 ### The run finishes without you
 
-A paid GPU should never sit idle waiting for a chat reply. Once launched, the node works through its own chain without waiting for one: a health probe, a start gate, a dead-man timer that shuts it down if the job overruns, the run, and power-off. Checkpoints go to durable storage, and the same command resumes from the latest one. One watcher per run wakes the agent only for a real change: the run ends, stalls, needs your decision or reaches an agreed check-in. Its status line puts the metric next to a reference run at the same epoch and says how old the data is, because a live process is not proof that the model is learning.
+A paid GPU should never sit idle waiting for a chat reply. Once launched, the node works through its own chain (`scripts/node_run.sh.template`) without waiting for one: a dead-man timer that shuts it down if the job overruns, a GPU and disk probe, the queue of runs, hashes of the results, and power-off. Timer and power-off work on AutoDL; the other profiles leave them off, because a stop there loses the disk or keeps billing. The same command resumes after a crash. One watcher per run wakes the agent only for a real change: the run ends, stalls, needs your decision or reaches an agreed check-in. Its status line puts the metric next to a reference run at the same epoch and says how old the data is, because a live process is not proof that the model is learning.
 
 ### Problems surface while they are cheap
 
-The exact launch command first runs on CPU with tiny data, through every stage switch, save, validation, test and export. On one real batch, `scripts/preflight_audit.py` checks that raw inputs are finite and of order 0.1 to 1, and that each normalization module's input spread is at least ten times its eps. Before the long run, the agent times about 50 steps and fixes the data pipeline if the GPU spends more than a fifth of its time waiting for data. Independent runs get their own machines and run in parallel.
+The exact launch command first runs on CPU with tiny data, through every stage switch, save, validation, test and export. On one real batch, `scripts/preflight_audit.py` checks that raw inputs are finite with a median RMS between 0.01 and 10, and that the median input spread of each normalization layer is at least ten times its eps. Before the long run, the agent times about 50 steps and fixes the data pipeline if the GPU spends more than a fifth of its time waiting for data. Independent runs get their own machines and run in parallel.
 
 ### A finished run is not yet a result
 
@@ -57,14 +57,14 @@ Releasing a machine usually deletes its disk. The agent releases nothing until t
 | Platform | What stops the meter | Watch out for |
 |---|---|---|
 | AutoDL | Shut down (关机) stops GPU billing and keeps the disks | A stopped instance is released after 15 days; release (释放) deletes the data disk |
-| RunPod | `terminate`; only a Network Volume survives, and it keeps billing | A stopped Pod bills its volume at 2× and may restart with zero GPUs |
+| RunPod | `terminate`; only a network or global volume survives, and it keeps billing | A stopped Pod loses its container disk, bills its volume at 2× and may restart with zero GPUs |
 | vast.ai | `destroy`; a separate volume survives and bills until deleted | A stopped instance bills its disk indefinitely; bandwidth bills in every state |
 | Lambda | `terminate`, which wipes the local NVMe | No stop state; `sudo shutdown` keeps billing; NFS bills until deleted |
-| Paperspace | Shutting down stops compute only | Storage, public IPs and snapshots bill until destroyed |
+| Paperspace | Shutting down stops compute only | Storage, static public IPs and snapshots keep billing while it is off; destroying the machine deletes its files and its snapshots |
 | Gpushare, Matpool, Featurize, LanRui | Differs per platform | Gpushare releases a stopped instance after 10 days; LanRui bills the data disk while stopped |
 | Any rented SSH machine | You, by hand | Nothing reclaims a forgotten machine; it bills around the clock |
 
-Before any billing or teardown step, the agent re-reads the provider's current docs. Keys and tokens stay in environment variables or files and reach the machine through stdin, never through a command line, a log or a shared disk.
+Before any billing or teardown step, the agent re-reads the provider's current docs. Your provider, tracker and model-hub keys stay in environment variables or files and reach the machine through stdin, never through a command line, a log or a shared disk.
 
 ## What's inside
 
@@ -73,8 +73,8 @@ SKILL.md      the lifecycle (run, verify, deliver) and a router to the rest
 profiles/     per-platform facts, from launch and storage to teardown and billing
 references/   training failures by symptom (OOM, NaN, hangs, resume, speed),
               remote operations, checks on results
-scripts/      GPU health, resumable transfer, pull verification,
-              pre-flight audit, number reconciliation, AutoDL console helper
+scripts/      the unattended node run, pre-flight audit, number reconciliation,
+              AutoDL console and port-443 access
 evals/        scenarios that CI checks on each push to main
 ```
 
@@ -82,7 +82,7 @@ The agent starts from `SKILL.md` and opens only the profile and references that 
 
 ## Status and limits
 
-Only the AutoDL profile comes from the author's own runs. The other profiles are built from official documentation, community reports and gotchas that contributors hit on live machines. On every push to main and every pull request, CI checks that each scenario in [`evals/cases.jsonl`](evals/cases.jsonl) still points to its answer. In a smoke test on 2026-09-15, 15 scenarios went to fresh agents starting from `SKILL.md`, and all 15 reached a correct, specific answer within two hops ([results](evals/RESULTS.md)).
+Only the AutoDL profile comes from the author's own runs. The other profiles are built from official documentation, community reports and gotchas that contributors hit on live machines. CI checks that each scenario in [`evals/cases.jsonl`](evals/cases.jsonl) still points to its answer. On 2026-12-15 a fresh agent that started from `SKILL.md` answered eight questions from real campaigns and opened about half the text the previous version needed ([details](evals/README.md)).
 
 The skill drives `torchrun`, `accelerate` and DeepSpeed rather than replacing them. It does not compare prices across clouds or fail over spot instances; use SkyPilot or dstack for that, and this skill so that the run they recover resumes real progress.
 
@@ -125,7 +125,7 @@ Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec require
 
 #### 3. Confirm it loaded
 
-`python3 "<install path>/evals/run_evals.py"` (an absolute path: `~` inside quotes is not expanded) needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C "<install path>" rev-parse --short HEAD`.
+`python3 "<install path>/evals/run_evals.py"` (an absolute path: `~` inside quotes is not expanded) needs only Python 3 and changes nothing. It should exit with status 0 and print `N/N cases reachable` with both numbers equal, then `links ok`. Then confirm the host sees the skill: `/skills` in Claude Code (run `/reload-skills` first if the folder is new), `$` or `/skills` in Codex (restart Codex if it is missing), `/skills list` in Gemini CLI, `/skills` in VS Code chat, and the skill list or a restart elsewhere. Tell the user the install path and, for a git install, the commit from `git -C "<install path>" rev-parse --short HEAD`.
 
 </details>
 
@@ -133,12 +133,12 @@ Keep the folder name exactly `remote-gpu-trainer`; the Agent Skills spec require
 
 **把实验和预算交给编程 agent，它在租来的 GPU 上无人值守地跑完，带回经得起推敲的结果。**
 
-remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Cursor、Gemini CLI 和 GitHub Copilot。目标、预算和机型你批一次，agent 先在本机 CPU 上把启动命令完整预演一遍，再开机、启动；节点自己跑完、自己关机，不需要开着对话守着。跑完以后，它像审稿人一样核对数字，并在释放机器之前把要交付的 checkpoint 核验一遍。只有花费、实验协议、范围或要发布的内容会变，或者要做撤不回的操作时，它才会再问你。
+remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Cursor、Gemini CLI 和 GitHub Copilot。目标、预算和机型你批一次，agent 先在本机 CPU 上把启动命令完整预演一遍，再开机、启动；节点自己跑完，不需要开着对话守着。AutoDL 关机就停掉显卡计费、磁盘还在，所以跑完会自己关机；别的平台由 agent 核完结果、你点头之后再退掉机器。跑完以后，它像审稿人一样核对数字，并在释放机器之前把要交付的 checkpoint 核验一遍。只有花费、实验协议、范围或要发布的内容会变，或者要做撤不回的操作时，它才会再问你。
 
-- 不用守着：启动之后，节点自己按顺序执行健康检查、启动检查、超时自动关机的定时器、训练和关机，全程不等对话回复。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
-- 问题出在还便宜的时候：先在 CPU 上走完每一次保存、验证和导出；用一个真实 batch 检查原始输入有限、量级在 0.1 到 1，每个归一化模块的输入离散程度至少是 eps 的十倍；正式长跑之前先测约 50 步，GPU 超过两成的时间在等数据，就先修数据管道；互不依赖的 run 分到不同机器上并行。
+- 不用守着：启动之后，节点自己按顺序设好超时自动关机、检查显卡和磁盘、跑完队列、算好结果的哈希、关机，全程不等对话回复；定时和关机用在 AutoDL 上，别的平台停机会丢盘或照样计费，默认不开。每个 run 只有一个监视器，只在 run 结束、卡住、需要你决定或到了约定的检查点时才叫醒 agent。
+- 问题出在还便宜的时候：先在 CPU 上走完每一次保存、验证和导出；用一个真实 batch 检查原始输入有限、均方根的中位数在 0.01 到 10 之间，每个归一化层输入离散程度的中位数至少是 eps 的十倍；正式长跑之前先测约 50 步，GPU 超过两成的时间在等数据，就先修数据管道；互不依赖的 run 分到不同机器上并行。
 - 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做六项预检（第六项：对比实验逐行对照原论文的协议，主报设置和测试集在看到任何测试分数之前定死）；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
-- 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
+- 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。平台、实验跟踪和模型库的密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
 
 支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。国内网络的常见问题，比如 AutoDL 学术加速、HF 镜像、只放行 443 端口时怎么连 SSH，都有现成的处理步骤。
 

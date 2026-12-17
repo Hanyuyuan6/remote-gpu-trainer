@@ -1,6 +1,6 @@
 name: evals
 
-# Structural reachability evals + reconcile unit tests + staleness advisory.
+# Structural reachability evals + reconcile unit tests.
 # Everything here is pure Python 3 stdlib — no pip install, no secrets — so the
 # guard runs on a clean runner in seconds.
 
@@ -28,5 +28,3 @@ jobs:
         run: python evals/run_evals.py
       - name: Reconcile unit tests (stdlib unittest)
         run: python scripts/test_reconcile.py
-      - name: Verified-stamp staleness (advisory — never fails the build)
-        run: python scripts/check_staleness.py || true

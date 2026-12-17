@@ -101,7 +101,7 @@ proof.
 ```bash
 conda activate myproj
 python -c "import sys; print(sys.executable)"
-# /home/u/miniconda3/envs/myproj/bin/python   <- under envs/myproj  �→ proceed
+# /home/u/miniconda3/envs/myproj/bin/python   <- under envs/myproj  ✓ proceed
 # /home/u/miniconda3/bin/python               <- this is BASE       ✗ stop, re-activate
 ```
 The path must sit under `…/envs/<the-env-you-chose>/`. If it points at the conda root (`…/miniconda3/bin/`),

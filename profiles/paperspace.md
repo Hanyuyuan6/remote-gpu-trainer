@@ -21,7 +21,7 @@ notebooks/deployments) and Paperspace Core (raw Linux VMs, "Machines") — what 
 survives a stop vs a destroy, and the auto-shutdown clock that ends every long run. Universal gotchas are
 NOT repeated here — see `references/run-remote/gotchas_universal.md`.
 
-> **Surface to the user up front (principle #10):** ⚠️ Danger clocks — an **auto-shutdown timer ends every Notebook/Core run** (set it consciously; Gradient free notebooks hard-cap at 6 h); **snapshots / block storage keep billing after a machine is destroyed** (orphan bleed). Heads-up — the **Gradient CLI/API was deprecated 15 Jul 2024** (pin `gradient<3.0`; the three-CLI mess, §1).
+> **Surface to the user up front:** ⚠️ Danger clocks — an **auto-shutdown timer ends every Notebook run, and a Core run where it is switched on** (set it consciously; Gradient free notebooks hard-cap at 6 h); **storage, a static public IP and snapshots keep billing while a machine is off**, and **destroying it deletes its files and its snapshots** (PS9). Heads-up — the **Gradient CLI/API was deprecated 15 Jul 2024** (pin `gradient<3.0`; the three-CLI mess, §1).
 
 ## 1. LAUNCH
 
@@ -58,7 +58,7 @@ reproduces it. **On Notebooks, a plain `pip install` does NOT survive a restart*
 → **verify:** `ssh <core-alias> 'python -c "import torch;print(torch.cuda.is_available())"'` on Core, or a
 `print(torch.cuda.is_available())` cell in a Notebook.
 
-## 2. STORAGE MODEL  *(survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 The defining fact: a **stop/shut-down keeps the disk** — Paperspace is one of the few profiles here that
 behaves like AutoDL's 关机 in this respect. Only **destroy/delete** removes storage.
@@ -73,8 +73,8 @@ behaves like AutoDL's 关机 in this respect. Only **destroy/delete** removes st
 **Core machines** — block storage **50 GB–2 TB**, persists across a stop; **expansion is one-way**
 ("increasing block storage expands the filesystem and is not reversible"). Region-locked: storage and
 custom templates must be used in the **same datacenter**. **Snapshots** are a separate billed resource
-(`$0.29/GB/mo`, default policy is **"Never" / 0 stored** — they bill only if manually enabled, and a
-snapshot **survives a machine destroy**, so an orphaned snapshot keeps charging — see `PS9`).
+(by size, at most `$1.00/mo` for 50 GB to `$8.00/mo` for 2 TB; default policy is **"Never" / 0 stored** — they bill only if manually enabled, and they
+are **deleted with the machine**, so a snapshot is no backup for a destroy — see `PS9`).
 
 | Tier | Path | Survives STOP? | Survives DESTROY/DELETE? | Cap / note |
 |---|---|---|---|---|
@@ -82,12 +82,12 @@ snapshot **survives a machine destroy**, so an orphaned snapshot keeps charging 
 | Notebook per-notebook | `/notebooks` | yes | no (dies with the notebook) | per-notebook persistent; console File Manager |
 | Notebook workspace | everything else (incl. `/usr/local/lib`) | **no** | no | ephemeral; wiped on stop; `pip` lands here |
 | Core block storage | machine root + block vol | yes | **no** | 50 GB–2 TB; expansion irreversible; region-locked |
-| Core snapshot | (separate resource) | yes | **yes** (orphan-bills!) | `$0.29/GB/mo`; default policy Never/0; survives machine destroy |
+| Core snapshot | (belongs to its machine) | yes | **no** (deleted with the machine) | at most `$1.00`–`$8.00/mo` by size; default policy Never/0 |
 
 **Mount checkpoints MUST go to (for the §5 teardown verb):** on Notebooks, `/storage` (cross-stop,
 cross-delete-of-the-notebook) — `/notebooks` dies if the notebook itself is deleted. On Core, the block
-disk survives a stop, but a *destroy* wipes it, so the Iron-Law independent-consumer restore before destroy applies.
-No documented inode cap on either tier; still monitor `df -i` (universal, U7 / principle #5).
+disk survives a stop, but a *destroy* wipes it, so a verified copy elsewhere comes before any destroy (`SKILL.md` step 9).
+No documented inode cap on either tier; still monitor `df -i` (universal, U7).
 
 ## 3. NETWORK
 
@@ -114,7 +114,7 @@ No documented inode cap on either tier; still monitor `df -i` (universal, U7 / p
   `paperspace`). Gradient Notebooks expose a **Jupyter sandbox**, not a clean persistent SSH daemon —
   there is no stable SSH-daemon story for a multi-day unattended run on a Notebook.
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 **No AWS-style spot/preemptible tier** with a 2-minute interruption warning. The two interruption modes are
 different in kind and BOTH are deterministic, not random eviction:
@@ -140,10 +140,10 @@ different in kind and BOTH are deterministic, not random eviction:
    timeout** (§6). **Resume hook:** checkpoint full state to `/storage` (Notebooks) or the block disk
    (Core) *before* the auto-shutdown window, then restart and load-latest-on-startup unconditionally.
    Because the clock is known in advance, cadence can be planned rather than guessed — but the
-   load-latest-on-startup spine (principle #8) is what makes the restart idempotent. Young/Daly cadence
+   load-latest-on-startup spine is what makes the restart idempotent. Young/Daly cadence
    formula → `references/run-remote/spot-resilience.md`.
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law — the most error-prone section)*
+## 5. TEARDOWN / BILLING
 
 Per-hour billing (verified DO products/paperspace/pricing 2026-06). **A shut-down/power-off STOPS the
 compute (GPU) meter** while disk persists — this is the AutoDL-like part. **But it does NOT stop every
@@ -159,9 +159,9 @@ meter.**
   forgotten static IP is a bounded ~$3/mo bleed, but a forgotten 2 TB block volume is **~$120/mo** until
   destroyed (verified DO pricing 2026-06).
 - **What actually stops the full meter:** **destroy the machine** AND **release the static IP** AND
-  **delete the storage** (AND delete any **snapshot**) — separate actions. "To stop all charges for a
+  **delete the storage** — separate actions (snapshots go with the machine). "To stop all charges for a
   machine and its add-ons, destroy the machine and any resources you no longer need." A stopped-but-not-
-  destroyed machine with a Static IP, a 2 TB block volume, and a leftover snapshot is still spending money.
+  destroyed machine with a Static IP, a 2 TB block volume and snapshots is still spending money.
 - **Irreversible:** **destroy/delete** of a machine removes its block storage (no recovery); block-storage
   **expansion** is also one-way. A **shut-down is reversible** (resume later).
 
@@ -169,10 +169,10 @@ meter.**
 no stop), but unlike AutoDL's 关机 the **storage + IP + snapshots keep billing** until each is explicitly
 destroyed/released. "Stopped" ≠ "free."
 
-> **Teardown Iron Law — Paperspace clause.** NO `destroy`/`delete` of the machine, release of the IP, or
+> **Before teardown.** NO `destroy`/`delete` of the machine, release of the IP, or
 > deletion of `/storage`/block-storage/snapshot until the teardown gate passes and the user has
 > **explicitly approved** the specific cost-affecting action (teardown gate:
-> `references/run-remote/lifecycle_checklist.md` Phase 5). A destroy is irreversible. If a separate
+> `SKILL.md` step 9). A destroy is irreversible. If a separate
 > verification-before-completion skill is installed, invoke it; otherwise stop before release.
 
 ## 6. DAEMON TOOL
@@ -181,7 +181,7 @@ destroyed/released. "Stopped" ≠ "free."
   This is the closest analog to the AutoDL tmux-resilient pattern. tmux survives an SSH drop; it does NOT
   survive a machine **stop/restart** (the process is gone), and — critically on Core/Linux — a live tmux
   session does **not** defer the wall-clock auto-shutdown (§4), so durability still rests on
-  checkpoint-to-disk + load-latest (principle #8), not on the detach primitive.
+  checkpoint-to-disk + load-latest, not on the detach primitive.
 - **Gradient Notebooks** — a managed Jupyter sandbox: **no clean persistent SSH-daemon story**, and the
   **auto-shutdown timer is a hard ceiling** — a tmux session started inside a Notebook **still dies at the
   timeout**. Notebooks are not built for unattended multi-day daemons.
@@ -196,8 +196,8 @@ If `tmux` is absent on a minimal image, fall back to `nohup <cmd> </dev/null >lo
   Symptom: GPU meter halted but the bill keeps climbing while the box is off.
   Root cause: shut-down stops only the **compute** meter; attached **storage** + **public IP** + add-ons +
   snapshots bill hourly until destroyed/released (verified DO pricing 2026-06).
-  Fix: to truly stop the meter, **destroy the machine, release the Static IP, delete the storage and any
-  snapshot** — separate teardown actions. Audit for orphaned storage/IPs/snapshots after every stop.
+  Fix: to truly stop the meter, **destroy the machine, release the Static IP, delete the storage** —
+  separate teardown actions. Audit for orphaned storage and IPs after every destroy.
 
 - **PS2 — A long run dies at a round-number wall-clock with no error.**
   Symptom: training vanishes at exactly 6 h / 12 h (or the configured Core window); no traceback.
@@ -256,13 +256,13 @@ If `tmux` is absent on a minimal image, fall back to `nohup <cmd> </dev/null >lo
   Fix: expect queueing on free; stop the other free notebook (only one runs); for assured access use a paid
   instance type, which skips the free queue.
 
-- **PS9 — A destroyed machine keeps billing via a leftover snapshot.**
-  Symptom: machine destroyed, yet a small monthly charge persists.
-  Root cause: **snapshots are a separate resource that survives a machine destroy** and bills at
-  `$0.29/GB/mo` until deleted; auto-snapshot defaults to "Never"/0 but a manually-enabled policy (daily by
-  default, up to 10 stored) silently accrues (verified DO pricing + blog/automated-snapshots 2026-06).
-  Fix: when tearing down, delete the snapshot too (console or CLI); audit the snapshots list after every
-  machine destroy. Capped per-resource by the monthly maximum but still a bleed.
+- **PS9 — The snapshot kept as a backup is gone with the machine.**
+  Symptom: machine destroyed, and the snapshot to restore from no longer exists.
+  Root cause: destroying ("deactivating") a machine removes its files **and its snapshots** (verified
+  docs.digitalocean.com/products/paperspace/machines/details/limits and how-to/deactivate 2026-12).
+  Fix: before a destroy, copy the results to another machine or save a **custom template**. While the machine
+  exists, snapshots bill by size (at most `$1.00`–`$8.00/mo`); auto-snapshot defaults to "Never"/0, and a manually enabled policy (daily by
+  default, up to 10 stored) accrues silently.
 
 - **PS10 — Notebook upload/import fails on the 5 GB free cap.**
   Symptom: uploading a multi-GB dataset to `/storage` fails for an unpaid account.
@@ -306,34 +306,26 @@ Core uses standard Linux tooling; the Notebook-only items are the platform delta
   (`watch -n5 'ls -l /storage/<file>'`); a flat size with a live process = stalled wire (U12 resumable
   loop). Egress is direct/unproxied here, so a stall is route/peer, not a missing proxy hook.
 - **Audit orphaned billables before declaring teardown done:** in the console (or `pspace`) list
-  machines, **public IPs**, **storage/volumes**, and **snapshots** — `PS1`/`PS9` hide in the last two.
+  machines, **public IPs** and **storage/volumes** — `PS1` hides in the last two.
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for Paperspace. Forward-slash paths; placeholders for any
-host/IP (never a real address). Core and Gradient differ — both shown.
+For `scripts/node_run.sh.template`:
 
 ```sh
-# --- Gradient Notebook ---
-DATA_DIR=/storage                # team-shared persistent; survives stop AND notebook delete
-DURABLE_DIR=/storage             # checkpoints land here (NOT /notebooks — dies with the notebook)
-SCRATCH=/tmp                     # ephemeral workspace; wiped on stop — never the only copy
-HF_HOME=/storage/.cache/huggingface     # redirect cache off ephemeral workspace (watch the 5 GB free cap, PS10)
-PROXY_HOOK=                      # none — direct egress (no network_turbo)
-CRED_FILE=""                     # Paperspace keys are Gradient secrets / env vars, not files — WANDB_API_KEY/HF_TOKEN arrive via the secret/env (run_one's [ -n "$CRED_FILE" ] guard skips the file read); never write keys to /storage (team-shared)
-DETACH=                          # no clean tmux; Jupyter kernel + hard 6h/12h auto-shutdown ceiling
-# NOTE: pip into /storage to persist — pip install --target /storage/pyenv && export PYTHONPATH=/storage/pyenv (PS3)
+# Core machine (preferred for long runs)
+CODE=/path/to/blockstore/<project>/code
+RUNS=/path/to/blockstore/<project>/runs   # the attached block disk
+PY=python3
+SETUP=:
+STOP_CMD=:                           # shutting down stops compute only; storage and the public IP keep billing (§5)
+export HF_HOME=/path/to/blockstore/.cache/huggingface
 
-# --- Core machine (preferred for daemonized training) ---
-DATA_DIR=/path/to/blockstore     # placeholder — the attached block disk mount
-DURABLE_DIR=/path/to/blockstore/ckpts
-SCRATCH=/tmp
-HF_HOME=/path/to/blockstore/.cache/huggingface
-PROXY_HOOK=                      # none
-CRED_FILE=""                     # Paperspace keys are Gradient secrets / env vars, not files — WANDB_API_KEY/HF_TOKEN arrive via the secret/env (run_one's [ -n "$CRED_FILE" ] guard skips the file read); inject at launch, never inline
-DETACH=tmux                      # survives SSH drop, NOT a machine stop, and NOT the wall-clock auto-shutdown — rely on checkpoint+resume
-SSH_HOST=<machine-ip>            # placeholder — ML-in-a-Box user is `paperspace`; pin a Static IP for a stable alias (PS6); dynamic IP changes every start
+# Gradient notebook: no tmux, automatic shutdown after 6 or 12 h, so checkpoint often
+RUNS=/storage/<project>              # /notebooks goes with the notebook
+export HF_HOME=/storage/.cache/huggingface PYTHONPATH=/storage/pyenv    # pip install --target /storage/pyenv (PS3)
+export HF_TOKEN_PATH=$HOME/.hf/token                                    # /storage is shared with the team
 ```
 
-Reminder: secrets referenced by env-var NAME or Gradient secret only — never inline a key, and never write
-one onto the team-shared `/storage` (universal secrets gotcha → `references/run-remote/gotchas_universal.md`).
+Keys are Gradient secrets or environment variables, never files on the team-shared `/storage`. The Core login user is
+`paperspace`; pin a static IP for a stable alias (PS6).

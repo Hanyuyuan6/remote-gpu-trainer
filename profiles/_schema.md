@@ -4,8 +4,8 @@ Every `profiles/<platform>.md` describes ONE platform with the **same 8 sections
 they are scannable and diffable. (One sanctioned exception: a *family* profile covering several near-clone
 platforms — e.g. `china.md`, `generic-ssh.md` — may append `##` per-platform comparison or diff sections
 after §8; the 8 core sections stay fixed and in order.) A profile owns all the *slow-changing,
-per-platform* substrate that the run phases delegate to. It does **not** describe a specific job (that's the portable job request,
-below) and never repeats the universal gotchas (those live in `references/run-remote/gotchas_universal.md` — link,
+per-platform* substrate that the run phases delegate to. It does **not** describe a specific job (that is the sweep file in
+`references/run-remote/parallel_ablation.md`) and never repeats the universal gotchas (those live in `references/run-remote/gotchas_universal.md` — link,
 don't restate).
 
 Design rule borrowed from SkyPilot / dstack / Ray: **hardware is a CONSTRAINT, not a SKU.** A job asks
@@ -41,7 +41,7 @@ Entry points (web console / CLI / REST API / SSH), the canonical create command,
 contract** — what IS the Python env (prebuilt base? a Docker image you choose? Lambda Stack?). State the
 rule "the image/base IS the env — do not `conda create` on a rental" if it applies.
 
-### 2. STORAGE MODEL  *(the survival matrix — principle #4)*
+### 2. STORAGE MODEL
 List every storage tier with its path, speed, and size/inode cap. Then a **survival matrix**:
 
 | Tier | Path | Survives STOP? | Survives DESTROY? | Cap |
@@ -55,11 +55,11 @@ Egress/proxy story, China-mirror relevance (link `references/run-remote/china-ne
 ports/services are exposed (TB/Jupyter), and the **SSH flavor(s)** — note if proxied/basic SSH cannot
 `scp`/`rsync` (then direct-TCP is required) and whether ports change on restart.
 
-### 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+### 4. SPOT / INTERRUPTION + RESUME 
 The interruption model (spot bid? capacity? auto-shutdown clock? auto-release?), the **detection signal +
 grace window**, and the resume hook. Link `references/run-remote/spot-resilience.md` for the cadence formula.
 
-### 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+### 5. TEARDOWN / BILLING 
 Exactly **what stops the meter** (stop vs terminate vs destroy vs 关机), what each preserves, what is
 **irreversible**, and the cost trap (e.g. "stop still bills storage 2×"). This is the most error-prone
 section — be precise.
@@ -73,31 +73,10 @@ absent (use `nohup … </dev/null >log 2>&1 &`).
 Only the *platform-specific* ones, Symptom → Root cause → Fix. Universal gotchas are referenced, not
 repeated. Give each a stable local id (e.g. `RP1`, `VAST2`).
 
-### 8. SCRIPT OVERRIDES
-The exact values to parameterize the `scripts/` templates for this platform:
-`DATA_DIR=` (fast scratch) · `DURABLE_DIR=` (survives teardown) · `PROXY_HOOK=` · `CRED_FILE=` (file path; `""` if the key is an env var/secret) · `SCRATCH=` (what to prune) · `HF_HOME=` · `DETACH=`.
-The templates read `DATA_DIR` / `DURABLE_DIR` / `PROXY_HOOK` / `CRED_FILE` / `HF_HOME` by exactly these
-names. `SCRATCH=` and `DETACH=` are agent-applied knobs (what to prune on success; which detach primitive
-wraps the launch) — the agent reads them from this section, no template does. Two further knobs *derive*
-rather than being set per platform: `RUN_ONE` (the queue runner's path to `run_one.sh`) defaults to `$DURABLE_DIR/run_one.sh`, and
-`PROJECT_REPO_DIR` (where *this run's* code lives) is a per-run value — see "Portable job request" below;
-set either explicitly only if your layout differs.
-
-Some profiles also surface connection facts like `SSH_USER` (e.g. Lambda's non-root `ubuntu`) or `SSH_HOST` — these are **informational** for that profile's own `ssh`/`scp` lines, **not** read by the `scripts/` templates.
-
-## Portable job request (NOT in the profile — keep it per-run)
-
-A job is described separately so the *same* job runs against any profile. Document it in
-`references/run-remote/parallel_ablation.md`; the shape:
-
-```yaml
-resources:
-  gpu: {name: A100, count: 8, memory: 40GB+}   # a CONSTRAINT (ranges ok), never a platform SKU
-  disk: 200GB
-candidates: [autodl, china, runpod]            # ordered fallback → "describe once, run anywhere"
-file_mounts: {/data: {source: ..., mode: MOUNT_CACHED}}   # MOUNT | COPY | MOUNT_CACHED
-run: "bash run_queue.sh queue.txt"
-```
-
-The launcher resolves a job against a profile; the profile supplies paths/verbs, the job supplies
-the work. Keeping them separate is what makes a profile reusable across every job.
+### 8. SETTINGS
+The values `scripts/node_run.sh.template` reads on this platform, next to `CODE` and `DEADMAN_SECONDS`, which belong to the
+job: `RUNS` (a disk that survives the stop you plan to use),
+`PY`, `SETUP` (proxy or module hook, `:` for none), `STOP_CMD` (`:` where stopping loses the disk or does not stop the
+meter), plus `HF_HOME` on the data disk (with
+`HF_TOKEN_PATH=$HOME/.hf/token` where others can read that disk: a login is stored in `HF_HOME`) and where credentials come from. A profile describes the platform, never one job;
+jobs go in the queue file (`references/run-remote/parallel_ablation.md`).

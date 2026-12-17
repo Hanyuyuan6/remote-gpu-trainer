@@ -22,22 +22,23 @@ terminated**, and terminate destroys the local NVMe. Nothing on the box survives
 pushed off or written to an attached **region-locked NFS filesystem**. This inverts the AutoDL "关机保留数据"
 instinct: here, durable design (checkpoint-to-NFS + idempotent resume) is **mandatory, not optional**.
 
-> **Surface to the user up front (principle #10):** ⚠️ Danger clocks — there is **no stop/suspend**: an instance can only be launched / restarted / **terminated, and terminate wipes the local NVMe** — only the attached **NFS filesystem** survives, and **it keeps billing until you delete it manually** (LAM6). Conveniences — one-click **JupyterLab** per instance, free egress both directions. A terminate→relaunch yields a **new IP**.
+> **Surface to the user up front:** ⚠️ Danger clocks — there is **no stop/suspend**: an instance can only be launched / restarted / **terminated, and terminate wipes the local NVMe** — only the attached **NFS filesystem** survives, and **it keeps billing until you delete it manually** (LAM6). Conveniences — one-click **JupyterLab** per instance, free egress both directions. A terminate→relaunch yields a **new IP**.
 
 > Docs/console domain moved from `lambdalabs.com` to `lambda.ai` (docs at `docs.lambda.ai`, console at
 > `cloud.lambda.ai`); the **REST API base is still `cloud.lambdalabs.com/api/v1`** and `cloud.lambda.ai`
 > also resolves (verified docs.lambda.ai + cloud-api 2026-06). Treat both hosts as live.
 
 Universal gotchas (CRLF, inode/`df -i`, silent sync, cgroup OOM, spot grace) are NOT repeated here —
-see `references/run-remote/gotchas_universal.md`. Universal invariants → `references/run-remote/principles.md`.
+see `references/run-remote/gotchas_universal.md`.
 
 ## 1. LAUNCH
 
 Entry points:
 - **Web console** at `cloud.lambda.ai` → Instances → Launch (pick GPU type + region, attach a filesystem
   here if one is needed — see §2; attach any per-instance firewall ruleset here too — see §3/LAM4).
-- **REST API** — `https://cloud.lambdalabs.com/api/v1`, auth `curl -u $LAMBDA_API_KEY:` (basic-auth,
-  password empty). Canonical automation surface (verified docs.lambda.ai/api/cloud 2026-06):
+- **REST API** — `https://cloud.lambdalabs.com/api/v1`, basic auth with the key as user and
+  an empty password. `printf 'user = "%s:"\n' "$LAMBDA_API_KEY" | curl -K - <url>` keeps the key out of the process list,
+  which `curl -u` does not. Canonical automation surface (verified docs.lambda.ai/api/cloud 2026-06):
   - `GET  /instance-types` — lists every GPU type **and** `regions_with_capacity_available[]` per type.
     This field IS the capacity signal — poll it to know where a type can launch right now (drives LAM5
     retry-until-available).
@@ -50,7 +51,7 @@ Entry points:
 
 **Env contract — the image/base IS the env.** Instances ship **Lambda Stack** (NVIDIA driver + CUDA +
 cuDNN + PyTorch/TensorFlow, all upgraded together as one apt metapackage). Run in it directly on the
-throwaway box — do **not** `conda create` on a rental (`references/run-remote/principles.md` §2), and do not `pip
+throwaway box — do **not** `conda create` on a rental, and do not `pip
 install torch` over the top (LAM7/LAM8). Lambda Stack's exact CUDA/driver/PyTorch **moves per release**;
 read it off the box (`nvidia-smi`, `python -c "import torch;print(torch.__version__,torch.version.cuda)"`)
 rather than assuming a number. The **durable** form of the env is a Docker image (Lambda recommends running
@@ -59,7 +60,7 @@ Reserved / 1-Click Clusters provide flat-rate multi-node (own billing model — 
 
 > **verify:** `ssh ubuntu@<IP> 'python -c "import torch;print(torch.cuda.is_available())"'` → `True`.
 
-## 2. STORAGE MODEL  *(survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 Two tiers, and the trap is that the default working location is the **volatile** one.
 
@@ -110,7 +111,7 @@ path is to `pull` the result off-box (free egress) before terminating.
   staff 2026-06). The IP is fixed for an instance's life, but **terminate→relaunch yields a NEW IP**
   (LAM10) — re-read it from the console/API every launch; never hard-code it in automation.
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 **No spot / preemptible tier — and no mid-run eviction.** This is the key divergence from vast.ai/RunPod:
 there is **no SIGTERM→SIGKILL grace window to survive**, because a running instance is never evicted
@@ -133,7 +134,7 @@ mid-epoch. The interruption model is different in kind:
 Cadence formula (Young/Daly) + atomic-write resume → `references/run-remote/spot-resilience.md`. Here the formula's
 μ is effectively "time between voluntary relaunches," not a preemption rate.
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+## 5. TEARDOWN / BILLING 
 
 **TERMINATE is the meter-stop verb — and it is irreversible.** *"Billing begins the moment you launch an
 instance and the instance passes health checks, and ends the moment you terminate the instance"*, billed
@@ -158,8 +159,8 @@ What each action preserves:
 - **restart / cold reboot** — does **not** stop the meter and does **not** wipe disk, but a **cold reboot
   erases RAM and bypasses safe shutdown** — reserve it for a frozen box only (LAM9).
 
-**Teardown Iron Law — Lambda clause.** NO `terminate` until the teardown gate passes and the user approves
-the cost-affecting action (teardown gate: `references/run-remote/lifecycle_checklist.md` Phase 5). NFS may be
+**Before teardown.** NO `terminate` until the teardown gate passes and the user approves
+the cost-affecting action (`SKILL.md` step 9). NFS may be
 the canonical remote but is **not** its own independent readback; the consumer may be another remote node.
 Because terminate is destructive and irreversible, an unverified `cp`/`rsync` to NFS means **permanent
 loss**. If a separate verification-before-completion skill is installed, invoke it; otherwise stop before
@@ -172,7 +173,7 @@ release.
   `nohup … </dev/null >log 2>&1 &`.
 - **Survives an SSH drop, NOT a terminate.** tmux keeps the job alive across a dropped connection, but
   with no stop state the detach primitive can't survive a teardown — only the **checkpoint-to-NFS +
-  idempotent resume** spine does (principle #8). tmux is the SSH-resilience layer; the checkpoint is the
+  idempotent resume** spine does. tmux is the SSH-resilience layer; the checkpoint is the
   instance-resilience layer. (tmux also won't survive a cold reboot — LAM9.)
 - **Native orchestration: SkyPilot** (managed jobs, autostop, retry-until-capacity) + **1-Click
   Clusters** for multi-node; no platform job-queue otherwise. SkyPilot moves the box on capacity loss but
@@ -284,9 +285,9 @@ release.
 
 ### Platform-specific debugging
 - **Confirm billing actually stopped:** after a teardown, check the instance is **gone** (not in *Alert*)
-  via the console or `curl -u $LAMBDA_API_KEY: https://cloud.lambdalabs.com/api/v1/instances` — an Alert-
+  via the console or `GET /instances` (auth as in §1) — an Alert-
   state box (from an in-OS shutdown) is still charging (LAM3).
-- **Capacity probe before launch:** `curl -u $LAMBDA_API_KEY: .../instance-types | jq '.data | to_entries[]
+- **Capacity probe before launch:** `GET /instance-types` (auth as in §1), then `jq '.data | to_entries[]
   | {type:.key, regions:.value.regions_with_capacity_available}'` — empty `regions` ⇒ that GPU type can't
   launch anywhere right now (LAM5); this is the loop condition for retry-until-available.
 - **GPU sanity on the box:** `nvidia-smi` (driver/CUDA + util) and `python -c "import torch;
@@ -304,22 +305,18 @@ release.
   failed to come up — check the console state and prefer a fresh **terminate→relaunch** (resume from NFS)
   over fighting a cold-reboot that already wiped RAM (LAM9).
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for Lambda:
+For `scripts/node_run.sh.template`:
 
+```sh
+CODE=$HOME/<project>
+RUNS=/lambda/nfs/<name>/<project>    # the local NVMe is gone on terminate
+PY=python3                           # Lambda Stack
+SETUP=:
+STOP_CMD=:                           # no stop state; `sudo shutdown` keeps billing: terminate through the API (§5)
+DEADMAN_SECONDS=0
+export HF_HOME=/lambda/nfs/<name>/.cache/huggingface
 ```
-DATA_DIR=       /home/ubuntu (ephemeral NVMe — lost on terminate)
-DURABLE_DIR=    /lambda/nfs/<name>
-PROXY_HOOK=     (none — direct egress; no network_turbo)
-CRED_FILE=      ""  (Lambda key is the $LAMBDA_API_KEY env var, not a file on disk — run_one's [ -n "$CRED_FILE" ] guard skips the file read and the env var passes through; SkyPilot key file at ~/.lambda_cloud/lambda_keys, format `api_key = <KEY>`)
-SCRATCH=        prune periodic ckpts on local NVMe; keep only `best` on /lambda/nfs/<name>
-HF_HOME=        /lambda/nfs/<name>/.cache/huggingface   (durable; survives terminate, free egress on re-pull)
-DETACH=         tmux  (apt install if absent; nohup fallback)
-SSH_USER=       ubuntu   (NOT root)
-```
 
-Note for the wrapper: if no NFS filesystem is attached, `pull` checkpoints to local on the periodic timer
-(free egress) instead of relying on durable on-box storage. The remaining wrapper constraints are the
-gotchas themselves — LAM6, LAM7/LAM8/LAM11/LAM13, LAM10 — and the teardown step is **terminate via API**,
-gated by §5.
+The login user is `ubuntu`, not root. Without an NFS filesystem, pull checkpoints on a timer (egress is free).

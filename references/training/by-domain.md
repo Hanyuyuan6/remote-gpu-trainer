@@ -12,7 +12,7 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 - **Diffusion** — DF1 loss-low-samples-bad (cross-link) · DF2 EMA-weights · DF3 VAE-scaling · DF4 noise-schedule/timestep · DF5 CFG-conditioning-dropout · DF6 sampler-vs-model · DF7 SNR-weighting · DF8 flow-matching-shift/schedule
 - **RL** — R1 reward-collapse · R2 KL-blowup · R3 whitening · R4 replay/obs-normalization · R5 non-stationarity · R6 seed-variance (cross-link)
 - **VLM** — X1 stage-freeze · X2 projector-only-stage1 · X3 per-group-LR · X4 image-token-truncation · X5 alignment-collapse (cross-link)
-- **Pointers** — precision-stability.md, oom-memory.md, gotchas_universal.md, references/verifying/methodology.md (skill)
+- **Pointers** — precision-stability.md, oom-memory.md, gotchas_universal.md, references/verifying/methodology.md
 
 ## LLM / transformer
 
@@ -59,12 +59,12 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 ### L9 — DPO reward margin won't grow / chosen logps crash → beta + ref-model + collapse
 **Symptom**: `rewards/margins` ~0 or `rewards/accuracies` ~0.5; or `logps/chosen` and `logps/rejected` both plunge (suppresses everything).
 **Root cause**: `beta` controls deviation from the frozen reference — too **small** → policy drifts (implicit KL blows up, degenerate text); too **large** → signal too weak to move the margin. DPO widens the gap mostly by **suppressing the rejected** likelihood, so both logps falling *with a growing margin* is normal; both falling *with a flat margin* is collapse. A lost/absent `ref_model` (some PEFT paths) removes the anchor.
-**Fix**: start `beta=0.1`, raise to 0.3–0.5 if text degrades, lower if the margin won't move. Use `learning_rate≈1e-6` (TRL DPO default; `≈1e-5` for LoRA) — too high is the classic collapse. Health signal: `rewards/margins` ↑, `rewards/accuracies` → ~0.7+. With `ref_model=None` TRL uses the initial policy as the frozen reference — concrete check: a frozen reference must yield **identical** logps for a fixed batch across steps; re-score one batch early and late, and if they drift the anchor is being trained (the trap when `ref_model=None` lacks a real frozen copy). Bug-vs-real-effect on the collapse → cross-link **references/verifying/methodology.md** (**REQUIRED**). ([TRL DPO](https://huggingface.co/docs/trl/dpo_trainer))
+**Fix**: start `beta=0.1`, raise to 0.3–0.5 if text degrades, lower if the margin won't move. Use `learning_rate≈1e-6` (TRL DPO default; `≈1e-5` for LoRA) — too high is the classic collapse. Health signal: `rewards/margins` ↑, `rewards/accuracies` → ~0.7+. With `ref_model=None` TRL uses the initial policy as the frozen reference — concrete check: a frozen reference must yield **identical** logps for a fixed batch across steps; re-score one batch early and late, and if they drift the anchor is being trained (the trap when `ref_model=None` lacks a real frozen copy). Bug-vs-real-effect on the collapse → cross-link **references/verifying/methodology.md**. ([TRL DPO](https://huggingface.co/docs/trl/dpo_trainer))
 
 ### L10 — Gated/private model 401s mid-Trainer → authenticate BEFORE construction
 **Symptom**: `401`/`GatedRepoError` when the Trainer loads a Llama/Gemma/Mistral base despite granted access; or `push_to_hub` can't write.
 **Root cause**: the token must be visible to the process **before** the gated `from_pretrained` / Trainer-internal load; setting it after is too late.
-**Fix**: push the token first (env/stdin, **never inline the literal**): set `HF_TOKEN`, or `huggingface_hub.login(token=os.environ["HF_TOKEN"])` at the top before any `from_pretrained`. `push_to_hub` needs a **write**-scope token + `hub_model_id` in `TrainingArguments`. Verify `huggingface-cli whoami` before launch — on a metered box a 401 wastes a full reload. Secrets transport → `references/run-remote/ssh_transport.md` (U34); offline-without-key → `references/run-remote/gotchas_universal.md` U35. ([HF gated](https://huggingface.co/docs/hub/en/models-gated))
+**Fix**: push the token first (env/stdin, **never inline the literal**): set `HF_TOKEN`, or `huggingface_hub.login(token=os.environ["HF_TOKEN"])` at the top before any `from_pretrained`. `push_to_hub` needs a **write**-scope token + `hub_model_id` in `TrainingArguments`. Verify `hf auth whoami` before launch — on a metered box a 401 wastes a full reload. Secrets transport → `references/run-remote/ssh_transport.md` (U34); offline-without-key → `references/run-remote/gotchas_universal.md` U35. ([HF gated](https://huggingface.co/docs/hub/en/models-gated))
 
 ## Vision (classification / detection / segmentation)
 
@@ -81,7 +81,7 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 ### V3 — Detection mAP=0 despite a falling loss → box-format / label-id / scale mismatch
 **Symptom**: detection loss decreases normally but mAP is exactly 0 (or ~0) at every eval.
 **Root cause**: a format mismatch the loss tolerates but eval doesn't — (1) box format `cxcywh`/`xywh` vs evaluator's `xyxy`, or normalized `[0,1]` vs absolute pixels; (2) class id off-by-one (0-indexed model vs 1-indexed COCO, 0=background); (3) boxes in resized space matched against original-res GT; (4) eval score threshold so high everything is filtered.
-**Fix**: assert the eval pipeline's box format + class indexing, convert explicitly (`torchvision.ops.box_convert`), and visualize 2–3 predicted boxes before trusting the metric. mAP=0 with healthy loss is almost never the model — it's eval glue; the all-zero-metric pattern → cross-link **references/verifying/methodology.md** (**REQUIRED**). ([tf/models #10778](https://github.com/tensorflow/models/issues/10778), [bbox formats](https://www.learnml.io/posts/a-guide-to-bounding-box-formats/))
+**Fix**: assert the eval pipeline's box format + class indexing, convert explicitly (`torchvision.ops.box_convert`), and visualize 2–3 predicted boxes before trusting the metric. mAP=0 with healthy loss is almost never the model — it's eval glue; the all-zero-metric pattern → cross-link **references/verifying/methodology.md**. ([tf/models #10778](https://github.com/tensorflow/models/issues/10778), [bbox formats](https://www.learnml.io/posts/a-guide-to-bounding-box-formats/))
 
 ### V4 — Detections vanish after NMS / anchor mismatch → no boxes survive
 **Symptom**: raw head outputs look reasonable but final detections are empty or absurdly few.
@@ -108,7 +108,7 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 ### DF1 — Loss is low but samples are bad → the canonical "loss ≠ quality"
 **Symptom**: the noise-prediction MSE converges nicely but samples are blurry, mode-collapsed, or wrong.
 **Root cause**: diffusion loss (predict noise at a random timestep) is **weakly correlated with sample quality** — good average noise-prediction still compounds errors over the sampling trajectory. Real culprits are downstream: missing EMA (DF2), wrong VAE scaling (DF3), train/sample schedule mismatch (DF4/DF6), no/over CFG (DF5).
-**Fix**: the textbook **is-the-number-real** fork → cross-link **references/verifying/methodology.md** (**REQUIRED**; it owns loss-low-output-bad). Mechanically walk DF2→DF6; the single most common miss is evaluating **raw** weights instead of **EMA** (DF2). ([stability techniques](https://apxml.com/courses/advanced-diffusion-architectures/chapter-4-advanced-diffusion-training/training-stability-techniques))
+**Fix**: the textbook **is-the-number-real** fork → cross-link **references/verifying/methodology.md** (it owns loss-low-output-bad). Mechanically walk DF2→DF6; the single most common miss is evaluating **raw** weights instead of **EMA** (DF2). ([stability techniques](https://apxml.com/courses/advanced-diffusion-architectures/chapter-4-advanced-diffusion-training/training-stability-techniques))
 
 ### DF2 — Sampling from raw (non-EMA) weights → worse than the "same" model
 **Symptom**: samples from the just-saved checkpoint look worse than expected; quality jumps with an EMA checkpoint.
@@ -175,7 +175,7 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 ### R6 — A single seed's result is not the result → RL variance is huge
 **Symptom**: identical hyperparameters + different seeds give non-overlapping curves; an ablation "win" disappears on re-run.
 **Root cause**: extreme seed variance from algorithm, policy sampling, and environment stochasticity (comparing 5-run point estimates yields >50% Type-I error).
-**Fix**: report aggregate over **≥5 seeds** (more for noisy envs), use **IQM** (interquartile mean) over mean/median, show CIs. A single-seed delta is not a result — squarely **references/verifying/methodology.md** territory (bug-vs-real-effect, seed discipline; **REQUIRED**). ([Henderson](https://arxiv.org/pdf/1708.04133), [how-many-seeds](https://arxiv.org/pdf/1806.08295))
+**Fix**: report aggregate over **≥5 seeds** (more for noisy envs), use **IQM** (interquartile mean) over mean/median, show CIs. A single-seed delta is not a result — squarely **references/verifying/methodology.md** territory (bug-vs-real-effect, seed discipline). ([Henderson](https://arxiv.org/pdf/1708.04133), [how-many-seeds](https://arxiv.org/pdf/1806.08295))
 
 ## Multimodal / VLM
 
@@ -202,7 +202,7 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 ### X5 — Modality alignment collapse: the LLM answers from text priors, not the image
 **Symptom**: the VLM gives plausible answers that ignore the actual image content (language-prior shortcut).
 **Root cause**: weak visual signal (bad projector, frozen-everything, too little alignment data) lets the LLM fall back on its language prior — a degenerate "ignore the input" solution that still lowers loss on text-predictable answers.
-**Fix**: the mechanical fixes are X1–X3 (correct freeze/projector/LR so the visual path contributes). Whether it's genuinely grounding vs shortcutting is **references/verifying/methodology.md** (model-ignores-input/degenerate-output; **REQUIRED**) — probe with image-perturbation / counterfactual-image tests, which that skill owns.
+**Fix**: the mechanical fixes are X1–X3 (correct freeze/projector/LR so the visual path contributes). Whether it's genuinely grounding vs shortcutting is **references/verifying/methodology.md** (model-ignores-input/degenerate-output) — probe with image-perturbation / counterfactual-image tests, which that page covers.
 
 ## Pointers — domain-adjacent mechanics catalogued elsewhere
 
@@ -212,4 +212,4 @@ number real* (collapse, leakage, metric validity, degenerate output) is
 - **DDP/FSDP launch, SyncBatchNorm under DDP, NCCL** → `references/training/distributed-launch.md`, `references/run-remote/multinode.md`.
 - **Checkpoint-everything-stateful + atomic resume** (R4's general form) → `references/training/checkpoint-resume.md`, `references/run-remote/spot-resilience.md`.
 - **"Runs but won't learn": loop wiring, optimizer/LR/weight-decay, loss-function & label form, freezing/BN drift, dataloader correctness** → `references/training/convergence-debugging.md`, `references/training/data-pipeline.md`.
-- **Is the metric/model correct** (collapse, leakage, all-zero metrics, model-ignores-input, seed discipline) → **references/verifying/methodology.md** (**REQUIRED** — owns every "bug vs real effect" fork above).
+- **Is the metric/model correct** (collapse, leakage, all-zero metrics, model-ignores-input, seed discipline) → **references/verifying/methodology.md** (owns every "bug vs real effect" fork above).

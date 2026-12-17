@@ -233,8 +233,9 @@ def time_steps(batches, step, *, n: int = 50, warmup: int = 5, sync=None) -> tup
 def audit_speed(waits, steps, *, batch_size: int | None = None, planned_steps: int | None = None,
                 price_per_hour: float | None = None, budget: float | None = None) -> list[dict]:
     waits, steps = as_array(waits), as_array(steps)
-    if waits.size == 0 or waits.size != steps.size or (waits < 0).any() or (steps < 0).any():
-        return [finding("FAIL", "BAD_TIMINGS", "speed", "need equal, non-empty, non-negative wait and step lists")]
+    if (not waits.size or waits.size != steps.size
+            or any(not np.isfinite(t).all() or (t < 0).any() for t in (waits, steps))):
+        return [finding("FAIL", "BAD_TIMINGS", "speed", "need equal, non-empty wait and step lists of finite, non-negative numbers")]
     per_step = float(waits.mean() + steps.mean())
     share = float(waits.sum() / (waits.sum() + steps.sum())) if per_step > 0 else 0.0
     found = []

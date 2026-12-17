@@ -9,7 +9,7 @@ spot_grace: ~5s                  # SIGTERM → SIGKILL window on Spot/interrupti
 shared_fs: false                 # global networking = private IP only; a Network Volume is shared within ONE datacenter, not a global FS
 inode_cap: none                  # per-tier GB quotas, no documented inode cap
 free_egress: true                # no egress fees; download/upload to the open internet is free
-china_mirror_needed: false       # no mainland-China DC, no GFW — use HF_HUB_ENABLE_HF_TRANSFER=1, not a mirror
+china_mirror_needed: false       # no mainland-China DC, no GFW
 host_driver_cuda_max: image-dependent   # host driver varies per machine; pick via the CUDA-Version filter (RP9)
 local_nvme: true
 ---
@@ -18,7 +18,7 @@ local_nvme: true
 
 The per-platform substrate for RunPod Pods — **the Docker image IS the env contract**, a three-tier storage model where the durable mount differs from the parking one, and a teardown verb (`terminate`) that DELETES the volume disk. Universal gotchas are NOT repeated — see `references/run-remote/gotchas_universal.md`.
 
-> **Surface to the user up front (principle #10):** convenience — RunPod's HTTP proxy auto-HTTPS-exposes TB/Jupyter (no tunnel). ⚠️ Danger clocks — a **stopped Pod still bills its volume disk at 2×** and may restart with **zero GPUs** (RP1/RP4), so stop is NOT safe parking; a **low account balance auto-deletes** the Pod; the **~5 GB container disk** silently fills (redirect caches, §8). Decouple durable state onto a Network Volume + **terminate** to truly stop the meter.
+> **Surface to the user up front:** convenience — RunPod's HTTP proxy auto-HTTPS-exposes TB/Jupyter (no tunnel). ⚠️ Danger clocks — a **stopped Pod still bills its volume disk at 2×** and may restart with **zero GPUs** (RP1/RP4), so stop is NOT safe parking; a **low account balance auto-deletes** the Pod; the **~5 GB container disk** silently fills (redirect caches, §8). Decouple durable state onto a Network Volume + **terminate** to truly stop the meter.
 
 **Mental-model shift vs AutoDL (the one fact that breaks portability):** AutoDL persists `/root` across a power-off so "关机 to save money, restart later" is safe, whereas a stopped RunPod Pod is pinned to one physical machine whose GPU can be rented away (RP1) and still bills the volume disk at 2× (RP4).
 
@@ -34,7 +34,7 @@ A Pod = one Docker container on a GPU host. Five entry points to the same primit
 
 **Env contract — the image IS the env.** RunPod hands over a container the caller specifies, not a prebuilt base conda env (the AutoDL model). Pin the image by `@sha256:` digest, not `:latest`, for reproducibility. "Running in `base` is fine" still holds (the container is ephemeral) — but any env, conda/pip install, or code that lives **outside the volume mount (`/workspace`)** vanishes on stop (§2). Install long-lived envs under `/workspace`, or bake them into the image.
 
-## 2. STORAGE MODEL  *(survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 Three tiers, each with different survival semantics. This is the most error-prone area on RunPod.
 
@@ -43,6 +43,8 @@ Three tiers, each with different survival semantics. This is the most error-pron
 | Container disk | `/` (overlay fs, system-managed) | local NVMe | GB quota; **default ~5 GB if not raised** | $0.10/GB/mo running, **not charged when stopped** |
 | Volume disk (per-Pod) | `/workspace` (default) | local NVMe | GB quota, **grow-only** | $0.10/GB/mo running, **$0.20 stopped (2×)** |
 | Network Volume | `/workspace` (Pods) · `/runpod-volume` (Serverless) · `/workspace` per-node (Instant Clusters) | networked | 4 TB soft ceiling (**>4 TB needs support**) | Standard $0.07/GB/mo (→$0.05 over 1 TB); **High-Performance $0.14/GB/mo (~3× throughput)** |
+
+A **global volume** (verified docs.runpod.io/pods/storage/types 2026-12) also outlives Pods and is not tied to a datacenter; it mounts at `/workspace`, or at `/workspace-global` beside a network volume.
 
 **Survival matrix:**
 
@@ -65,7 +67,7 @@ Critical properties:
 
 ## 3. NETWORK
 
-- **Egress / proxy / China mirror: N/A.** Free egress, regions across NA + Europe + Oceania + Asia-Pacific (e.g. `AP-IN-1` India added 2026-04), **no mainland-China datacenter** (verified runpod.io/blog/new-runpod-datacenter-now-live-ap-in-1 2026-06). No `/etc/network_turbo` equivalent and no China mirror needed; `pip`/`hf`/`apt` reach the open internet directly. For HF big-shard stalls the fix is **not** a mirror — `pip install huggingface_hub[hf_transfer]` + `export HF_HUB_ENABLE_HF_TRANSFER=1`, and point `HF_HOME` at the Network Volume so re-downloads survive Pod churn (RP11 below; transport verbs → `huggingface-skills:hf-cli`).
+- **Egress / proxy / China mirror: N/A.** Free egress, regions across NA + Europe + Oceania + Asia-Pacific (e.g. `AP-IN-1` India added 2026-04), **no mainland-China datacenter** (verified runpod.io/blog/new-runpod-datacenter-now-live-ap-in-1 2026-06). No `/etc/network_turbo` equivalent and no China mirror needed; `pip`/`hf`/`apt` reach the open internet directly. For HF big-shard stalls the fix is **not** a mirror — `export HF_XET_HIGH_PERFORMANCE=1` (huggingface_hub 1.0 dropped `hf_transfer`), and point `HF_HOME` at the Network Volume so re-downloads survive Pod churn (RP11 below; transport verbs → `huggingface-skills:hf-cli`).
 - **Two ways to expose a service** (verified docs.runpod.io/pods/configuration/expose-ports 2026-06):
   1. **HTTP proxy** — `https://<POD_ID>-<INTERNAL_PORT>.proxy.runpod.net`, auto-HTTPS. **Hard 100 s Cloudflare timeout** — a service that doesn't respond within 100 s closes with a **524**; long/streaming/large-payload requests die. Fine for TensorBoard (6006) / Jupyter (8888) UI; bites WebSockets and long polls.
   2. **Direct TCP** — public IP + a **random external port** that changes on every Pod reset. Required for SSH-scp, DBs, WebSockets, long polls. Request a port number **above 70000** in the TCP config to get a **symmetric (external == internal) mapping** ("not valid port numbers, but signal Runpod to allocate matching internal and external ports").
@@ -73,7 +75,7 @@ Critical properties:
 - **Public IP stability differs by cloud:** Community Cloud public IPs **may change on migration/restart**; Secure Cloud IPs "should remain stable" (verified expose-ports 2026-06). A pinned SSH target is safer on Secure Cloud.
 - **SSH flavors — proxied SSH cannot transfer files.** *Basic SSH* proxies through `ssh.runpod.io` (works everywhere but **does NOT support `scp`/`sftp`/`rsync`**). *Full SSH* is direct-TCP to the Pod's public IP on exposed port 22 (supports `scp`/`rsync`, needs a public-IP Pod + TCP 22 exposed + SSH daemon running + the key on the account). For bulk code/data transfer, full SSH is mandatory (RP6). Without a public IP, **`runpodctl send` / `receive`** (one-time code, no API key, pre-installed) moves files — but it is rated for **small-to-medium files only**; use full-SSH rsync for large datasets (RP12). SSH-config + resumable-rsync patterns → `references/run-remote/ssh_transport.md`.
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 Two purchase modes, two distinct interruption vectors:
 
@@ -82,11 +84,11 @@ Two purchase modes, two distinct interruption vectors:
 
 **Both vectors demand the same design:** checkpoint full state **continuously on a timer to a Network Volume** (atomic temp→fsync→rename), load-latest **unconditionally** on startup, and relaunch on a **fresh host** — never assume the same machine/GPU is available after a stop. The ~5 s grace is an opportunistic last-flush only, never the primary durability mechanism. Cadence formula (Young/Daly) and atomic-resume pattern → `references/run-remote/spot-resilience.md`.
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+## 5. TEARDOWN / BILLING 
 
 | Action | Stops compute billing? | Stops storage billing? | Deletes data? |
 |---|---|---|---|
-| **Stop** | Yes (releases GPU) | **No — bills volume disk at 2× ($0.20/GB/mo)** | No, but GPU may be lost on restart (zero-GPU, RP1) |
+| **Stop** | Yes (releases GPU) | **No — bills volume disk at 2× ($0.20/GB/mo)** | **Yes — the container disk is cleared**; the volume (mounted at `/workspace` unless you changed it) is kept. The GPU may be lost on restart (zero-GPU, RP1) |
 | **Terminate** | Yes | Yes (for that Pod) | **Yes — deletes container + volume disk, irreversible.** Only a Network Volume survives |
 
 - **Stop is a trap, not a safe park.** It does not stop the meter (volume disk keeps billing, *doubled*), and it risks zero-GPU lock-out. A long-stopped Pod quietly bleeds money — `terminate` + Network Volume is cheaper for any idle gap longer than a short pause.
@@ -95,13 +97,13 @@ Two purchase modes, two distinct interruption vectors:
 - **Billing granularity:** compute + container/volume disk bill **per second**; Network Volumes bill **hourly** (verified https://docs.runpod.io/references/billing-information 2026-06).
 - Savings Plans are prepaid 3- or 6-month non-refundable commitments — a separate billing knob, orthogonal to stop/terminate.
 
-> **Teardown Iron Law — RunPod clause.** NO `terminate` until the teardown gate passes and the user explicitly approves the cost-affecting action (teardown gate: `references/run-remote/lifecycle_checklist.md` Phase 5). A Network Volume may be the canonical remote but is **not** its own independent readback; the consumer may be another remote node. On RunPod the meter-stop verb is irreversible by design and there is **no backup safety net** (low-balance deletion above). If a separate verification-before-completion skill is installed, invoke it; otherwise stop before release.
+> **Before teardown.** NO `terminate` until the teardown gate passes and the user explicitly approves the cost-affecting action (`SKILL.md` step 9). A Network Volume may be the canonical remote but is **not** its own independent readback; the consumer may be another remote node. On RunPod the meter-stop verb is irreversible by design and there is **no backup safety net** (low-balance deletion above). If a separate verification-before-completion skill is installed, invoke it; otherwise stop before release.
 
 ## 6. DAEMON TOOL
 
 - **tmux** — available but **not installed by default**: `apt-get update && apt-get install -y tmux`. Survives an SSH disconnect; **does NOT survive a Pod restart/stop** (sessions are process-scoped to the container). `screen`/`nohup` are likewise process-scoped — use `nohup <cmd> </dev/null >log 2>&1 &` if tmux is unavailable.
 - **Native queue: Serverless** — RunPod's request→worker→result→scale-to-zero system. `executionTimeout` and `ttl` each cap at **7 days** (TTL is a hard kill even mid-job). It is request/response-shaped, designed for inference/batch — **the wrong tool for interactive long training**.
-- **For multi-day training: Pod + tmux + frequent checkpoints to a Network Volume**, orchestrated via `runpodctl`/REST. The detach primitive (tmux) is the swappable plug; the checkpoint-to-durable + resume-from-latest spine (principle #8) is what actually survives the restart tmux cannot.
+- **For multi-day training: Pod + tmux + frequent checkpoints to a Network Volume**, orchestrated via `runpodctl`/REST. The detach primitive (tmux) is the swappable plug; the checkpoint-to-durable + resume-from-latest spine is what actually survives the restart tmux cannot.
 
 ## 7. TOP GOTCHAS  (platform-pinned; universal ones → `references/run-remote/gotchas_universal.md`)
 
@@ -116,7 +118,7 @@ Two purchase modes, two distinct interruption vectors:
 - **RP9 — CUDA forward-compat error (host driver too old).** Symptom: container runs locally but on RunPod throws `CUDA failure 804: forward compatibility was attempted on non supported HW`, or `cuda>=12.x, please update your driver`, or `OCI runtime create failed`. Root cause: the assigned machine's NVIDIA host driver is older than the image's CUDA needs (e.g. driver 525.x under a CUDA 12.1 image). Fix: in the deploy dialog use **Additional filters → CUDA Version** to require a machine whose driver meets the image's minimum; or pick an image matching the available driver. (verified github.com/runpod/containers/issues/67 2026-06)
 - **RP10 — `ENTRYPOINT` in a custom image silences the template start command.** Symptom: a custom image deploys but never starts `sshd` / the handler / `/start.sh`; the container runs the wrong process and SSH never comes up. Root cause: an image `ENTRYPOINT` cannot be overridden by the RunPod template's "container start command" (which only overrides `CMD`). Fix: use `CMD ["/start.sh"]` (not `ENTRYPOINT`) in the Dockerfile so the template override works. (verified github.com/runpod/runpodctl/issues/170 2026-06)
 - **RP11 — Container disk (~5 GB) fills, not the volume disk.** Symptom: "No space left on device" mid-`pip install` / mid-download even though `/workspace` has free GB. Root cause: pip wheels, the HF cache, apt and conda default to `/` (the small ~5 GB overlay), not `/workspace`. Fix: raise container-disk size at create time, AND redirect caches onto the volume — `export HF_HOME=/workspace/hf PIP_CACHE_DIR=/workspace/.cache/pip`, install conda envs under `/workspace`. Diagnose with the §7-debug commands. (verified docs.runpod.io/pods/troubleshooting/storage-full 2026-06)
-- **RP12 — Env vars set on the Pod are missing inside a full-SSH (over-TCP) session.** Symptom: `WANDB_API_KEY` / `HF_TOKEN` / template env vars are empty when reached via full SSH, though they exist in the web terminal / basic SSH. Root cause: the SSH daemon's login shell does not inherit the container env set on PID 1 at startup. Fix: snapshot at boot in the start command (`env > /workspace/.env_vars.txt`) and source it in the SSH session, or write the vars into `/etc/environment` / `~/.bashrc`. (verified leimao.github.io Setting-Up-Environment-Variables-SSH-Over-TCP-Runpod 2026-06)
+- **RP12 — Env vars set on the Pod are missing inside a full-SSH (over-TCP) session.** Symptom: `WANDB_API_KEY` / `HF_TOKEN` / template env vars are empty when reached via full SSH, though they exist in the web terminal / basic SSH. Root cause: the SSH daemon's login shell does not inherit the container env set on PID 1 at startup. Fix: take them from PID 1 in the SSH shell, without writing them anywhere: `while IFS= read -r -d '' kv; do case $kv in WANDB_API_KEY=*|HF_TOKEN=*) export "$kv" ;; esac; done </proc/1/environ`. Never dump `env` into `/workspace`: every Pod on that Network Volume could read the keys. (verified leimao.github.io Setting-Up-Environment-Variables-SSH-Over-TCP-Runpod 2026-06)
 - **RP13 — `runpodctl send/receive` is only for small/medium files.** Symptom: a large dataset transfer via `runpodctl send` is slow or unreliable. Root cause: the one-time-code transfer is positioned for "quick, occasional, small-to-medium" exchanges, not bulk data. Fix: use full-SSH `rsync` (RP6) or the Network-Volume S3 API for large datasets; keep `send/receive` for keyless one-off pulls on no-public-IP Pods. (verified docs.runpod.io/runpodctl/transfer-files 2026-06)
 - **RP14 — a successful delete response is not proof the Pod is gone; poll until it 404s.** Symptom: teardown "succeeded" (the delete call returned OK) but the Pod is still listed, so teardown/billing status is not yet proven. Root cause: the control plane acknowledging a delete is not the same as the resource being destroyed — a stale show can still return it. Fix: after the destroy call (e.g. `DELETE /v1/pods/{id}` — verify against current docs), poll the show endpoint (e.g. `GET /v1/pods/{id}`) until it returns 404 before declaring teardown complete; in our run a singular `/v2/pod/{id}/terminate`-style path did not destroy the Pod at all. (verified 2026-06, observed on live multi-provider runs)
 - **RP15 — "No spot capacity" can be account/GPU-type-gated, not market-dry.** Symptom: a GPU type shows no interruptible/Spot availability even when the market isn't obviously exhausted. Root cause: lower-priority (interruptible) capacity must be enabled for the account and that GPU type before it is offered — the empty result can be a config gate, not market scarcity. Fix: before concluding "no spot available," confirm interruptible capacity is enabled for the account and that specific GPU type; "no spot" can mean "not enabled here," not only a dry market. (verified 2026-04, observed on live multi-provider provisioning)
@@ -127,20 +129,25 @@ Quick checks when a RunPod Pod misbehaves (run inside the Pod unless noted):
 
 - **Which disk is full?** `df -h` — read the **`overlay`** row (= container disk `/`, often only ~5 GB) separately from the **`/workspace`** row (volume / Network Volume). A full `overlay` with a near-empty `/workspace` is RP11, not a real out-of-space. Largest offenders: `find /workspace -type f -exec du -h {} + | sort -rh | head -n 10` (swap `/workspace` for `/` to hunt container-disk bloat). If files deleted in JupyterLab didn't free space, empty `~/.local/share/Trash/` and `/workspace/.Trash*`. (verified docs.runpod.io/pods/troubleshooting/storage-full 2026-06)
 - **GPU actually attached?** `nvidia-smi` — if it errors or shows no device, suspect zero-GPU-on-restart (RP1) or a driver/CUDA mismatch (RP9). Cross-check the image's CUDA vs the host driver: `nvcc --version` (image) against the driver line in `nvidia-smi` (host).
-- **Stuck initializing / image pull?** A Pod looping in "initializing" is usually a slow/failing image pull or a throttled machine. Watch the **container logs** (web console → the Pod's *Logs* tab, or `runpodctl get pod <id>`); cloning the template to a different machine / cloud often unsticks it.
+- **Stuck initializing / image pull?** A Pod looping in "initializing" is usually a slow/failing image pull or a throttled machine. Watch the **container logs** (web console → the Pod's *Logs* tab, or `runpodctl pod logs <id> --follow`); cloning the template to a different machine / cloud often unsticks it.
 - **SSH won't connect on a custom image?** Confirm `sshd` is actually running (`ps aux | grep sshd`), TCP 22 is exposed, and the Dockerfile used `CMD` not `ENTRYPOINT` (RP10); confirm the public key is on the account and matches the local private key.
-- **Env var missing over SSH?** `env | grep <VAR>` in the SSH shell vs the web terminal — divergence is RP12.
-- **Detect a stuck/zombie download:** watch the target grow — `watch -n5 'du -sh /workspace/hf 2>/dev/null; ls -la <partial-file>'`; a `.incomplete`/`.part` file whose size is frozen means a stalled HF pull → re-run with `HF_HUB_ENABLE_HF_TRANSFER=1` (§3). For a robust remote ssh-poll loop, see `references/run-remote/gotchas_universal.md` U17.
+- **Env var missing over SSH?** `[ -n "$HF_TOKEN" ] && echo set` in the SSH shell vs the web terminal (never print the value) — divergence is RP12.
+- **Detect a stuck/zombie download:** watch the target grow — `watch -n5 'du -sh /workspace/hf 2>/dev/null; ls -la <partial-file>'`; a `.incomplete`/`.part` file whose size is frozen means a stalled HF pull → re-run it; the download resumes (§3). For a robust remote ssh-poll loop, see `references/run-remote/monitoring_patterns.md`.
 - **Billing reality check:** the running meter and remaining-balance runtime live in the web console billing page; do not trust "it should be cheap because it's stopped" — a stopped Pod still bills the volume disk at 2× (RP4) and a low balance silently deletes (RP8).
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for RunPod:
+For `scripts/node_run.sh.template`:
 
-- `DATA_DIR=` `/workspace` (the per-Pod volume disk) — stop-safe working state (code, conda/pip env, in-progress outputs survive a stop, not a terminate).
-- `DURABLE_DIR=` a **Network Volume** mount (`/workspace` on Pods, `/runpod-volume` on Serverless) — terminate-safe durable checkpoints. Point `DURABLE_DIR` at the Network Volume when `terminate` is the teardown verb so `best` checkpoints survive Pod deletion AND the low-balance auto-delete (RP8).
-- `PROXY_HOOK=` none. No China mirror. Instead `export HF_HUB_ENABLE_HF_TRANSFER=1` (after `pip install huggingface_hub[hf_transfer]`).
-- `CRED_FILE=""` — no credential file on disk; the key is a RunPod secret / env var injected at Pod creation, so `WANDB_API_KEY` / `HF_TOKEN` arrive via the platform env and `run_one`'s `[ -n "$CRED_FILE" ]` guard skips the file read. **Caveat (RP12):** a full-SSH-over-TCP login shell may NOT see these env vars — snapshot them at boot (`env > /workspace/.env_vars.txt`) and source in the SSH session if a script reads them there. **NEVER** write a key to a Network Volume — it is unencryptable and shared across every attached Pod.
-- `SCRATCH=` periodic/`latest` checkpoints under the Network Volume; keep `best` only (`save_top_k` small). Pruning matters more here — the volume disk grows-only and stopped storage is double-priced (RP4).
-- `HF_HOME=` a path on the Network Volume (e.g. `/workspace/hf` on a Network-Volume-backed Pod) so model caches survive Pod churn instead of re-downloading — AND to keep the cache off the tiny ~5 GB container disk (RP11). Likewise `PIP_CACHE_DIR=/workspace/.cache/pip`.
-- `DETACH=` `tmux` (after `apt-get install -y tmux`); fall back to `nohup … </dev/null >log 2>&1 &`. Neither survives a Pod restart — checkpoint-to-Network-Volume is the resilience layer.
+```sh
+CODE=/workspace/<project>/code
+RUNS=/workspace/<project>/runs       # on a Network Volume if you will terminate (the volume disk goes with the Pod)
+PY=python                            # the image's
+SETUP=:
+STOP_CMD=:                           # a stopped Pod bills its volume at 2x and may come back without GPUs (§5)
+export HF_HOME=/workspace/hf PIP_CACHE_DIR=/workspace/.cache/pip    # off the ~5 GB container disk (RP11)
+export HF_TOKEN_PATH=$HOME/.hf/token                                # or a login lands on the volume other Pods can mount
+```
+
+Install tmux first (`apt-get install -y tmux`). Keys are RunPod secrets; a full SSH login shell may not see them, so load
+them from the container's environment (RP12). Keep few checkpoints: the volume only grows (RP4).

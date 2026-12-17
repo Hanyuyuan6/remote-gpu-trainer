@@ -55,7 +55,7 @@ the one-rank-diverged case) → D19–D23.
 
 - **Multi-NODE (≥2 instances)** — inter-node NCCL NIC pinning, `nvidia-fabricmanager`, the 1800 s timeout
   masking a dead rank, MTU/jumbo frames, elastic restart restoring the *group* not the *state* →
-  `references/run-remote/multinode.md` (**REQUIRED** the moment a job spans two boxes; this file ends where
+  `references/run-remote/multinode.md` (needed the moment a job spans two boxes; this file ends where
   the wire between boxes begins).
 - **Sharding to fit a model that OOMs** (the FSDP/ZeRO ladder in cost order, activation checkpointing,
   offload, LoRA/QLoRA) → `references/training/oom-memory.md`.

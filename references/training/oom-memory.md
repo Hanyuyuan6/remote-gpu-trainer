@@ -76,7 +76,7 @@ Each rung costs more (speed, complexity, or risk to the result). Climb only as f
 3. **Activation / gradient checkpointing** (M7) — trades ~20–30% compute for a large activation cut.
 4. **`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`** (M8) — free; fixes *fragmentation* OOM only.
 5. **SDPA / FlashAttention** — stop materializing the full O(seq²) attention matrix (M11).
-6. **Shorter seq-len / lower resolution** (M11) — cheap but **changes the science** → verify (REQUIRED).
+6. **Shorter seq-len / lower resolution** (M11) — cheap but **changes the science** → verify.
 7. **8-bit / paged optimizer** (M12) — cuts the 8 B/param optimizer state to ~2 B with ~no accuracy loss.
 8. **FSDP / DeepSpeed ZeRO-1→2→3** (M9) — shard optimizer→grads→params across GPUs (needs ≥2 GPUs).
 9. **CPU / NVMe offload** (M10) — last resort on a single GPU; trades a large speed hit for fit.
@@ -161,7 +161,7 @@ Multi-GPU launch + NCCL fabric gotchas (wrong NIC, timeout, MTU) → **reference
 optimizer state pages to CPU only on memory spikes. Source: DeepSpeed ZeRO docs
 (https://deepspeed.readthedocs.io/en/stable/zero3.html); ZeRO-Infinity
 (https://www.deepspeed.ai/2021/03/07/zero3-offload.html). Cost: PCIe/NVMe bandwidth becomes the bottleneck —
-expect a multi-× slowdown; on a metered box, weigh it against renting a bigger card (principle #1, #9).
+expect a multi-× slowdown; on a metered box, weigh it against renting a bigger card.
 
 ### M11 — Reduce sequence length / resolution / attention footprint
 
@@ -311,7 +311,7 @@ reserved memory is a leak.
 - Calling `empty_cache()` every step to "stay safe" just slows training and can *increase* fragmentation.
 
 Real OOM-mechanics leaks (accumulate-loss-tensor, no `detach`) belong here; whether a *metric* drift is a
-real effect vs a bug belongs to **references/verifying/methodology.md** (REQUIRED).
+real effect vs a bug belongs to **references/verifying/methodology.md**.
 
 ## Pointers — memory gotchas catalogued elsewhere
 
@@ -321,5 +321,5 @@ real effect vs a bug belongs to **references/verifying/methodology.md** (REQUIRE
 - **Disk-full crashes `torch.save`** (not memory, but the other "out of space") → **`references/run-remote/gotchas_universal.md` U6**.
 - **Multi-GPU NCCL / fabric** for FSDP/ZeRO launches → **references/run-remote/multinode.md**.
 - **Is the post-fit number correct** (precision swap, seq-len change, LoRA-vs-full, optimizer swap,
-  accumulation loss weighting, determinism) → **references/verifying/methodology.md** (REQUIRED — this
+  accumulation loss weighting, determinism) → **references/verifying/methodology.md** (this
   layer makes it *fit and run*; that one decides if the *result is true*).

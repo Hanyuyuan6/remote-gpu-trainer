@@ -1,43 +1,23 @@
-# Evals — does the skill route to the right answer?
+# Evals: does the skill lead to the right answer?
 
-A skill is only as good as an agent's ability to *find and apply* the right entry under a real problem.
-[`cases.jsonl`](cases.jsonl) holds realistic scenarios across all three phases (remote operations on every
-platform family, the training-debug layer, verification, and closeout). Two tiers test them.
-
-## Tier 1 — structural reachability (CI, no API key)
+[`cases.jsonl`](cases.jsonl) holds realistic situations from every part of the skill.
 
 ```bash
-python evals/run_evals.py        # exits non-zero if any case regresses
+python3 evals/run_evals.py        # exits 1 if a scenario lost its answer or a page points at a missing file
 ```
 
-For each scenario it asserts the answer is **present, at the documented location, with its entry ids and
-keywords intact**: every `expect_files` exists, every `expect_ids` is still a `### <ID>` header there, every
-`expect_grep` term is still in the text, and every `reject_each_grep` term is absent from its
-`reject_each_files`. It then runs [`test_instruction_surface.py`](test_instruction_surface.py), which caps
-`SKILL.md` at 16 KB / 190 lines; it pins no live wording. This is a
-**drift guard**: it catches a renamed or removed entry, a moved section, a deleted file, or a fact rewritten
-away from its key term. It proves neither that an agent *navigates* there (Tier 2) nor that a platform fact is
-true on a live box (see the README's Verification status). The GitHub workflow runs it on every push and pull
-request to `main`, together with `scripts/test_reconcile.py` and the advisory `scripts/check_staleness.py`.
+That check is structural: each `expect_files` exists and each `expect_ids` is still a heading there. It does not show that
+an agent finds the way, or that a platform fact is true today.
 
-## Tier 2 — agentic navigation
+**With an agent.** Give a fresh agent the skill folder and one `prompt`, let it start from `SKILL.md` and open only what the
+routing names, and grade its answer against `must_cover`.
 
-Give a **fresh agent** the skill and one scenario's `prompt`, let it navigate **from SKILL.md only**
-(following the documented routing, not blind grep), and grade whether it reaches a correct, specific answer
-covering the case's `must_cover` points within ~2 hops. Each case records its last such run in `agentic`; the
-collected runs are in [`RESULTS.md`](RESULTS.md). To re-run with any agent or harness: load the skill, paste a
-case `prompt`, and grade against `expect_files` / `expect_ids` / `must_cover`.
+**Last run, 2026-12-15.** Eight questions from real campaigns (a GPU at 35 %, six ablations overnight, a log that stopped,
+"shut it down but keep the data", a budget that ends while the curve still rises, noise added on the wrong side of the
+normalisation, a 40 GB pull that keeps dying, SSH blocked by a campus network), each answered by two fresh agents: one had
+the previous version, one had this one. Both sets of answers could be acted on as they stood. This version got there with 23
+files (268 KB) instead of 41 (538 KB). It missed one thing: that a named tunnel may already be configured on the user's Mac;
+`profiles/autodl.md` now says how to check.
 
-## Adding a case
-
-Append one JSON object per line to `cases.jsonl`:
-
-```json
-{"id": "kebab-id", "prompt": "the user's situation, verbatim-ish",
- "expect_files": ["references/training/<file>.md"], "expect_ids": ["O7"],
- "expect_grep": ["lr finder"], "must_cover": "the key points a correct answer must hit",
- "agentic": "PASS/FAIL (date): the navigation path observed"}
-```
-
-Use `expect_ids` for the catalogs with `### O7 / DP1 / M17 …` headers and `expect_grep` for section-structured
-files such as profiles. Then run `python evals/run_evals.py`.
+**A new case** is one JSON object per line: `id`, `prompt` (the situation in the user's words), `expect_files`, optional
+`expect_ids` (for pages with `### O7`-style headings) and `must_cover`.

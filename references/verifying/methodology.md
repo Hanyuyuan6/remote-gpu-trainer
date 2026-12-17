@@ -116,7 +116,7 @@ An unfair table is a confound (§1 Probe 1) at paper scale. Hold these identical
 - **No copied numbers across settings.** Baseline values lifted from a different dataset / split / protocol = apples-to-oranges; re-run under your one protocol or label the difference explicitly.
 - **Tricks apply to all or none.** TTA, ensembling, extra pretraining for your method but not baselines is not a fair comparison.
 - **Match the cost axis.** A bigger model "winning" on accuracy is not a result unless params / FLOPs / latency are reported and roughly matched (or the trade-off is the point and is shown). Count FLOPs at dispatch level (`FlopCounterMode`) with attention decomposed (`sdpa_kernel(SDPBackend.MATH)`, the `nn.MultiheadAttention` fast path off) and cross-check `torch.profiler(with_flops=True)`: on CPU (torch 2.13 probe, 2026-10-13) the profiler scores transposed conv, conv backward and fused SDPA as 0, and `FlopCounterMode` scores fused SDPA and the eval-mode MHA fast path, projections included, as 0 — a signed cost table missed 22.4 GFLOPs of fused attention per forward this way. Count parameters by one stated scope for every method (e.g. what the task outputs depend on, back-propagating from every output tensor), reporting trainable and frozen separately; a frozen copy inference never runs is not a parameter of the method.
-- **Report the full benchmark, not the subset you win.** Selectively reporting only the datasets/tasks where you lead is selective reporting; show the losses too.
+- **Main text leads with the results that show the idea best; the full benchmark, losses included, goes in the SI.**
 
 ## 6. A green smoke is not a correct model (principle 4)
 
@@ -236,9 +236,10 @@ A tracker's API/exports turn "stare at dashboards" into scriptable checks. Four 
 | Pull a metric's per-step history | Probe 2 |
 | Delete a run | remove duplicates/orphans (deletion often lags — re-confirm) |
 
-Bundled wandb implementation: `scripts/wandb_forensics.py` (adapt for tensorboard/mlflow/trackio). Two SSH portability traps: f-strings can't contain a backslash (Python <3.12 - most rental images; lifted by PEP 701 on 3.12+, probe `python -V` on the box); single-quote the heredoc (`<< 'EOF'`) or the remote shell rewrites every `$var`.
+With wandb: `wandb.Api(timeout=60).runs("<entity>/<project>")`, `run.config`, `run.scan_history(keys=[...])`, `run.delete()`.
+Send such a script to the node with a quoted heredoc (`<< 'EOF'`), or the remote shell rewrites every `$var`.
 
-**Ask the tracker for the artifact TYPE — don't grep event files.** To check whether a run logged a *figure* vs only *scalars*, hit the typed endpoint (TensorBoard: `/data/plugin/images/tags` for `add_figure`, `/data/runs` for scalars) — not a substring grep over the binary events. `epoch_samples/cls` is a prefix of BOTH the figure tag AND the `epoch_samples/cls/unique_pred_count` scalar, so a grep "confirms" a figure that was never written — and you report a fix that didn't land. The typed API is the artifact; the grep is a log line (§11).
+**Ask the tracker for the artifact TYPE — don't grep event files.** To check whether a run logged a *figure* vs only *scalars*, hit the typed endpoint (TensorBoard: `/data/plugin/images/tags` for `add_figure`, `/data/plugin/scalars/tags` for scalars) — not a substring grep over the binary events. `epoch_samples/cls` is a prefix of BOTH the figure tag AND the `epoch_samples/cls/unique_pred_count` scalar, so a grep "confirms" a figure that was never written — and you report a fix that didn't land. The typed API is the artifact; the grep is a log line (§11).
 
 ## 13. Checkpoint hygiene & reproducibility
 
@@ -269,11 +270,11 @@ This skill mainly catches **bugs + negligence**, but **test-set tuning (§4), un
 
 - A verdict on a surprising number before control-diff, trajectory, and reproduce (§1); a re-run into the original artifact path; an unplanned safeguard for one condition in an isolated regression/ablation.
 - Splits declared clean from reading prep code instead of probing prepared artifacts; any selection on the test split (§4).
-- A baseline weaker than its paper, or run at a budget/setting you do not impose on yourself; numbers copied across settings; only the winning subset reported (§5).
+- A baseline weaker than its paper, or run at a budget/setting you do not impose on yourself; numbers copied across settings; a benchmark whose full results appear nowhere (§5).
 - "Smoke passed (finite)" taken as correctness — without input-scale parity, gradient flow, and `model.eval()` (§6).
 - "The task is too hard" before a raw-input ceiling probe and an easy-task control; tuning against a metric at its chance floor (§7).
 - Output identical across distinct inputs blamed on task or architecture; a de-collapse head bolted onto the output (§8).
-- A headline from one seed, a superiority claim without design-matched effect evidence, a high PSNR/SSIM/mIoU on sparse data taken at face value, a val/test gap narrated as "generalization" before decode budget, split, and protocol are diffed (§7, §9).
+- A headline from one seed the owner has not accepted, a superiority claim without design-matched effect evidence, a high PSNR/SSIM/mIoU on sparse data taken at face value, a val/test gap narrated as "generalization" before decode budget, split, and protocol are diffed (§7, §9).
 - A success log line trusted without checking the artifact landed; a figure trusted without reopening it (§10, §11).
 - A number that cannot be reproduced from released code + config, or an integrity-relevant choice left undisclosed (§11, §13).
 - A number, method name, or citation that differs across paper, slides, README, or CSV (§14).

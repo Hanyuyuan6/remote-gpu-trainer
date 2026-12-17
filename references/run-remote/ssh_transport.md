@@ -94,75 +94,30 @@ for a in proj-1 proj-2 proj-3 proj-4; do
 done
 ```
 
-Each should print a distinct hostname. Then the env probe (`references/run-remote/lifecycle_checklist.md`
-Phase 1):
+Each should print a distinct hostname. Then the environment:
 `ssh <alias> 'python -c "import torch;print(torch.cuda.is_available())"'`.
 
-## 5. Resumable copy — rsync vs scp, and WHY rsync
-
-`scp` opens **one** SSH stream for the whole transfer and **cannot resume**: any blip mid-copy aborts
-the entire run and a re-run starts from zero. `rsync` compares source/dest and ships only the delta, so
-a re-run after a drop **continues** instead of restarting — the single most important property on a
-metered box where a 130 GB pull can blip at minute 45.
-
-**Prefer `rsync` for anything large or multi-file:**
+## 5. Copying: rsync, not scp
 
 ```bash
-rsync -avz --partial --inplace --progress \
-    -e ssh \
-    <alias>:/root/autodl-tmp/checkpoints/ /path/to/local/checkpoints/
+rsync -aL --partial-dir=.rsync-partial --progress <alias>:/path/to/results/ ./results/
 ```
 
-- `-a` archive (recurse + preserve perms/times/symlinks), `-v` verbose, `-z` compress on the wire.
-- `--partial` keeps a partially-transferred file on interruption so the next run resumes mid-file
-  (without it, rsync deletes the partial and re-sends from the start).
-- `--inplace` writes directly into the destination file (resume-friendly; avoids a full temp copy on a
-  tight local disk). Drop it if atomic-replace of an existing dest matters more than resumability.
-- Re-run the **identical** command after any failure — that *is* the resume (principle #7).
+Rerun the same line after a drop; it continues in the middle of a file, and an older good file stays whole until then. `scp -r` uses one connection for everything and
+starts again from zero. Use scp only for one small file. `-z` does not help for checkpoints, which hardly compress.
+No rsync on the node: `apt-get install rsync`.
+Keep the `L`: a checkpoint is often a link, and plain `-a` copies the link, so the weights stay on the node and a good file
+already here is replaced by a broken link. Exit code 23 means some files did not come, for example a link whose target is gone; stderr
+names them.
 
-Use plain `scp` only for a **single small** file (a config, one checkpoint < ~1 GB) where resume is
-moot. For a large *tree*, even `scp` users should fall back to the **per-dir loop** (§6) so one dir's
-failure doesn't lose the rest. If `rsync` is missing on the remote image, `apt-get install rsync` (when
-online) or use the §6 loop.
+Check with hashes made on the node: `sha256sum -c SHA256SUMS`, or `shasum -a 256 -c SHA256SUMS` on macOS. A folder that exists, or a
+file of the right size, proves nothing: an interrupted copy leaves both.
 
-> The bulk-download stall-retry ladder (HF/ModelScope mirror swaps, `timeout … && break` loops) is a
-> *download-from-the-internet* concern, not host↔host copy — that lives in `references/run-remote/china-network.md`.
+## 6. Many small files, slow mounts
 
-### Network-durable source → node-local transport cache
-
-When the authoritative bundle sits on a FUSE/network/shared mount, copying it directly over WAN can make
-remote metadata latency the bottleneck. Use a unique **node-local transport cache** without confusing it
-with a durable replica:
-
-1. Freeze the durable source roster, bytes and SHA-256 first.
-2. Copy into a new node-local staging path; reject symlinks/path escapes and re-verify the same roster and
-   hashes before transport. Never move, edit or delete the durable source.
-3. Keep large checkpoints as separate resumable files. For hundreds of small control/evidence files, build
-   one deterministic tar from an explicit relative-path list; record empty directories separately because
-   a file-only pull manifest cannot imply them.
-4. Transfer the tar and checkpoints, then extract into a unique local staging root and run the normal exact
-   roster/bytes/SHA gate once. The node-local cache is an acceleration layer, not a second durable copy.
-
-Do not assume compression helps a multi-GB checkpoint—many PyTorch files are already ZIP containers and
-high-entropy tensors compress poorly. Measure once; prefer resumability and one-pass hashing over speculative
-compression. Likewise, `rsync -a` preserving a symlink is transport behavior, not acceptance: an evidence
-contract that forbids symlinks must reject them before staging and after extraction.
-
-## 6. Bulk per-dir download loop
-
-For a large directory tree (many run/checkpoint dirs), wrap each dir in its **own** SSH session so a
-single drop loses only that dir, and a re-run **skips already-complete dirs**:
-
-→ `scripts/download_loop.sh` (parameterize `LOCAL_TARGET`, `REMOTE_ALIAS`, `REMOTE_PATH`).
-
-Its shape, and why each piece matters:
-
-- **List once, copy per-dir** — each `scp -r <alias>:<remote>/$d ./` is an independent session; one
-  failure ≠ whole-transfer loss (the `scp` single-stream trap, §5).
-- **Size-threshold skip** — a dir already ≥ threshold counts as complete and is skipped; a partial dir
-  is removed and re-pulled. Re-running the whole script is therefore idempotent and resumable.
-- **Per-dir `ConnectTimeout` + the §3 keepalive flags** on every `scp` so a hung session self-kills
-  instead of blocking the loop.
+Reading hundreds of small files from a network mount over a long line is slow because of the metadata round trips, not the
+bytes. Copy them to the node's own disk first, pack them into one tar, and send large checkpoints separately so that each
+can resume. Downloads from the internet (mirrors, stalls) are in `references/run-remote/china-network.md`.
 
 ## 7. Move secrets via stdin — never inline a key, never on a durable FS
 
@@ -174,9 +129,10 @@ FS may silently never arrive. **Push credentials to each box's per-instance syst
 the value flows file → pipe → file and appears in no command text or output:
 
 ```bash
-# stream exactly one credential block — value never appears on a command line
-grep -A 2 "machine api.<provider>.com" ~/.netrc \
-  | ssh <alias> 'umask 077; cat > /root/.netrc && chmod 600 /root/.netrc'
+# stream exactly one credential: `.hosts[name]` fails when the name is missing, where `grep -A 2` takes the neighbours along
+set -o pipefail
+python3 -c 'import netrc, sys; u, _, p = netrc.netrc().hosts[sys.argv[1]]; print(f"\nmachine {sys.argv[1]} login {u} password {p}")' \
+    api.<provider>.com | ssh <alias> 'umask 077; cat >> /root/.netrc && chmod 600 /root/.netrc'
 ```
 
 ```bash
@@ -192,8 +148,8 @@ Rules that make this safe:
 - **Reference, never echo.** Source the token from an env var (`$TOKEN_FROM_ENV`) or a keyring; never
   paste the literal value into the command.
 - **Per-instance system disk, not the shared FS.** Write to `/root/.<service>_key` (volatile but
-  private), not the cross-instance durable mount. The wrapper reads it and exports the env var before
-  launch (e.g. `export WANDB_API_KEY=$(cat /root/.wandb_key)`).
+  private), not the cross-instance durable mount. Export it in `SETUP`, which the node script runs
+  before the jobs: `WANDB_API_KEY=$(cat /root/.wandb_key) && export WANDB_API_KEY`, which fails if the file is missing.
 - **Verify by capability, not by echoing the value:**
   `ssh <alias> 'python -c "import wandb; print(wandb.Api(timeout=20).default_entity)"'`.
 
@@ -212,7 +168,7 @@ Symptom → Root cause → Fix:
 
 Every shell script in `scripts/` ships LF and starts `#!/usr/bin/env bash` + `set -u`; keep that
 contract when authoring new ones. **Never** put an unquoted `|` inside a `grep` regex in a transport or
-poll script (see `references/run-remote/monitoring_patterns.md` §0, fact 4). And for ad-hoc REMOTE PROBES, prefer the shortest
+poll script (see `references/run-remote/monitoring_patterns.md`). And for ad-hoc REMOTE PROBES, prefer the shortest
 single-line command that answers the question: long multi-line heredocs sent over ssh have been observed
 garbled in transit (an `echo "=== src ==="` printed as a literal) — when a probe's output looks scrambled,
 suspect the transport before the box, and fall back to minimal one-liners.
@@ -237,13 +193,11 @@ object storage / HF Hub from on-box and pull from there).
 
 ## 10. Transport gotchas
 
-T1–T5 are transport faces of catalogued entries — the full Symptom → Root cause → Fix lives in
-`references/run-remote/gotchas_universal.md`:
+Details in `references/run-remote/gotchas_universal.md`:
 
 - **T1** SSH exits 255 / "Connection reset" right after a `pkill`/`kill`, and anything after the kill in
   that same one-liner never runs → **U1** and **U4**.
-- **T2** a large `scp -r` drops mid-transfer and loses everything after the first dirs → **U12** (fix: §5
-  `rsync --partial` or the §6 per-dir loop).
+- **T2** a large `scp -r` drops mid-transfer and loses everything after the first dirs → **U12** (fix: §5).
 - **T3** a `.sh` "ends in `\r`" after a Windows→Linux sync → **U26** (fix: §8).
 - **T4** a credential leaks into history, or its shared-FS upload silently fails → **U34** (fix: §7).
 - **T5** `scp dest open "/root/x/": Failure` because a sibling command never created the dir → **U13**.
@@ -260,5 +214,5 @@ unverified. Never delete the old key and blindly re-accept an unreviewed replace
 
 **T7 — `Connection timed out during banner exchange` although TCP connects.** The operator's network filters the
 SSH exchange (the same box answers at once over a phone hotspot), so retrying changes nothing: for a deploy that
-needs SSH, reach the node over a port-443 tunnel (`profiles/autodl.md`, "Test the network path before renting") and
+needs SSH, reach the node over a port-443 tunnel (`profiles/autodl.md`, "Test the network before renting") and
 change networks only if no tunnel or hop is available; drive running nodes through the profile's non-SSH control channel.

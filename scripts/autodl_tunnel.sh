@@ -18,7 +18,7 @@
 #       the tunnel name a node published after its last start (autodl_tunnel_node.sh report-setup), via gh
 # Environment: CLOUDFLARED (path to cloudflared, else PATH), AUTODL_CF_ACCESS_SERVICE, AUTODL_CF_ACCESS_DOMAIN, AUTODL_TUNNEL_KNOWN_HOSTS; the SSH key is the one that already logs into the
 # nodes. Host keys of tunnel names go to a separate known_hosts file (names change at every tunnel start).
-set -u
+set -uo pipefail
 if [ "${1:-}" = name ]; then
     gh api "repos/${2:?OWNER/REPO}/contents/host.txt?ref=tunnel-${3:?container hostname}" --jq .content | base64 -d
     exit

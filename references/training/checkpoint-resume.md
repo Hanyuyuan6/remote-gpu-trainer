@@ -3,7 +3,7 @@
 This file owns the *content and correctness* of each checkpoint (what FULL state to save, how to write it,
 how to load it unconditionally, the framework knobs, and the resume bugs that look resumed while losing
 progress); the *timing* — cadence, Young/Daly, preemption grace — is
-`references/run-remote/spot-resilience.md` (**REQUIRED** for any interruptible/spot tier).
+`references/run-remote/spot-resilience.md` (needed for any interruptible/spot tier).
 
 ## Table of contents
 
@@ -11,7 +11,7 @@ progress); the *timing* — cadence, Young/Daly, preemption grace — is
 - **Sharded checkpoints (multi-GPU)** — C5 FSDP-FULL_STATE_DICT-rank0-OOM · C6 FSDP-SHARDED_STATE_DICT · C7 DCP-(dcp.save/load) · C8 DeepSpeed-ZeRO-dir+zero_to_fp32
 - **Framework APIs** — C9 HF-Trainer-resume_from_checkpoint+save_total_limit · C10 Accelerate-save_state/load_state · C11 Lightning-ModelCheckpoint+ckpt_path
 - **The resume BUGS** — C12 epoch-restarts · C13 data-reshuffles/order · C14 LR-schedule-resets · C15 scaler-not-restored · C16 EMA-not-saved · C17 save_total_limit-deletes-best · C18 strict-load-key-mismatch
-- **Pointers** — disk-full on save → gotchas_universal.md U6 · silent sync → U33 · keepable-policy/save_top_k → references/verifying/methodology.md (skill) · cadence/Young-Daly → spot-resilience.md
+- **Pointers** — disk-full on save → gotchas_universal.md U6 · silent sync → U33 · which checkpoints to keep → references/verifying/methodology.md §13 · cadence/Young-Daly → spot-resilience.md
 
 ## The contract
 
@@ -75,8 +75,8 @@ retry) re-trains from zero. A divergent "first launch" code path also drifts fro
 
 **Fix**: one code path that loads the latest checkpoint if it exists, else starts fresh — so the
 **identical launch command** converges to the same end state no matter how many times it runs. This is
-what makes principle #7's "retry the identical config" actually *resume* instead of restart, and it is the
-universal spine (principle #8) under SSH-drop / Slurm-walltime / K8s-reschedule / spot-preemption. Skeleton:
+what makes retrying the identical config actually *resume* instead of restart, and it is the
+universal spine under SSH-drop / Slurm-walltime / K8s-reschedule / spot-preemption. Skeleton:
 `references/run-remote/spot-resilience.md` §5 (`load_latest_if_any`).
 
 ### C4 — Checkpoint to the platform's DURABLE location, not local scratch
@@ -85,11 +85,11 @@ universal spine (principle #8) under SSH-drop / Slurm-walltime / K8s-reschedule 
 the box came up *fresh* and the only copy was on the dead instance's local disk.
 
 **Root cause**: a replacement node is clean; anything not on a cloud bucket / network volume / shared FS
-is gone (principle #4 — know what survives stop vs destroy).
+is gone (know what survives stop vs destroy).
 
-**Fix**: write checkpoints to the profile's durable mount (`DURABLE_DIR` in `profiles/<platform>.md` §8),
+**Fix**: write checkpoints to a disk that survives (`RUNS` in `profiles/<platform>.md` §8),
 or mirror local→durable on the checkpoint timer. The single biggest portability trap is assuming local
-disk survives — see each profile's STORAGE survival-matrix and the SKILL Quick-reference table. Gate the
+disk survives — see each profile's storage table (§2). Gate the
 sync on the actual copy result, never an unconditional `echo synced` →
 `references/run-remote/gotchas_universal.md` U33.
 
@@ -230,8 +230,7 @@ states, callback states, loop state, and the 16-bit scaling factor (AMP)
 
 ## The resume BUGS (looks resumed, silently lost progress)
 
-These are the "it ran without error but the result is wrong" traps — confirm the fix with the
-`references/verifying/methodology.md` reproducibility check (**REQUIRED**): kill mid-run, relaunch the *identical*
+These are the "it ran without error but the result is wrong" traps — confirm the fix: kill mid-run, relaunch the *identical*
 command, and verify step/epoch/loss **continue** rather than reset.
 
 ### C12 — Epoch/step restarts from 0 despite "resuming"
@@ -334,12 +333,12 @@ while debugging a resume so a silent partial load can't masquerade as success; o
 ## Pointers — owned elsewhere
 
 - **Cadence — when/how often** (Young/Daly `W = sqrt(2·mu·C)`, grace windows, opportunistic SIGTERM
-  last-flush, the runnable atomic skeleton) → `references/run-remote/spot-resilience.md` (**REQUIRED**, spot tier).
-- **Disk-full on save** (pre-budget, prune `latest`, keep `best`, `.tmp` recovery) →
+  last-flush, the runnable atomic skeleton) → `references/run-remote/spot-resilience.md`.
+- **Disk-full on save** (pre-budget, what to delete, what to keep) →
   `references/run-remote/gotchas_universal.md` U6; **silent "synced" line** → U33; **inode exhaustion** → U7.
 - **Sharding a model that won't fit** (FSDP wrap policy, ZeRO stages, offload) is the *fitting* concern →
   `references/training/oom-memory.md` M9/M10; this file owns *checkpointing* the sharded state.
 - **Multi-rank save/load collectives + elastic restart** (torchrun `--max-restarts` restores from the
   checkpoint) → `references/training/distributed-launch.md`, `references/run-remote/multinode.md`.
-- **Keepable-checkpoint policy + "is the resumed/best number real"** (selection criterion, `save_top_k`,
-  proving step/epoch/loss continued) → **references/verifying/methodology.md** (**REQUIRED**).
+- **Keepable-checkpoint policy + "is the resumed/best number real"** (selection criterion,
+  fresh evaluation) → **references/verifying/methodology.md**.

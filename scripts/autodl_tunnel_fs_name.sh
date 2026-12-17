@@ -5,8 +5,7 @@
 # /root/.autodl-tunnel/report.sh, which the tunnel loop of scripts/autodl_tunnel_node.sh runs with the new
 # https://<name>.trycloudflare.com address each time the tunnel starts.
 #
-# The file is named <container hostname>--<tunnel name>--<UTC time>, e.g.
-#   autodl-container-17e046ade7-4ffa9c48--four-positions-rebel-demand--20261123T0158Z
+# The file is named <container hostname>--<tunnel name>--<UTC time>.
 # The hostname is read when the tunnel starts, so a custom image saved from this node (AutoDL's Save Image keeps the whole
 # system disk: the boot hook, cloudflared and this report.sh) gives every new instance its own file automatically.
 #

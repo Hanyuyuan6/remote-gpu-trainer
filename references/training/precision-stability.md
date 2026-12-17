@@ -72,7 +72,7 @@ use_bf16 = torch.cuda.is_bf16_supported()    # True on Ampere+
 amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
 ```
 On V100/T4 use fp16+GradScaler (P5). FP8 (H100) is opt-in via Transformer Engine / `torchao`, not plain
-autocast (out of scope). Record the card next to `nvidia-smi` in Phase 0.
+autocast (out of scope). Record the card next to `nvidia-smi` before launching.
 URL: https://www.e2enetworks.com/blog/nvidia-a100-vs-h100-vs-h200-gpu-comparison
 
 ## AMP mechanics
@@ -217,7 +217,7 @@ divide-by-zero in a custom transform. The math is fine; the input is poison.
 (fail loud, with the index). A reproducible-step NaN ⇒ inspect *that batch* (seed the loader, dump the
 index); a *step-varying* NaN ⇒ a numerics/LR problem (P12), or optimizer state rather than data — tell those
 apart with the replay diagnostic (P14). Smoke the data first — smoke *content* is owned by
-**references/verifying/methodology.md** (cross-link **REQUIRED**).
+**references/verifying/methodology.md**.
 URL: https://arxiv.org/pdf/2311.03938
 
 ## Loss spikes / divergence
@@ -364,8 +364,7 @@ torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark = False          # benchmark=True trades determinism for speed
 ```
 **Whether a run-to-run delta is "a real effect vs cuDNN nondeterminism," and the full determinism
-methodology, is owned by references/verifying/methodology.md (cross-link REQUIRED)** — catalogued as **U36** in
-`references/run-remote/gotchas_universal.md`. This layer only ensures the knobs are *set and logged*. Determinism costs
+methodology, is owned by `references/verifying/methodology.md`.** This layer only ensures the knobs are *set and logged*. Determinism costs
 speed — enable for the datapoint that must be clean, not every throwaway run.
 URL: https://docs.pytorch.org/docs/stable/notes/randomness.html
 
@@ -375,9 +374,9 @@ URL: https://docs.pytorch.org/docs/stable/notes/randomness.html
   **U6** disk-full crashes `torch.save`, **U9** cgroup-OOM (bare `Killed`, not a NaN), **U28** CUDA/driver/
   torch-build mismatch (`no kernel image` ≠ a precision bug), **U10/U11** VRAM OOM. Rule out infra before
   chasing a "numerics" ghost.
-- **`references/verifying/methodology.md`** (**REQUIRED** cross-link) — owns *is-the-number-real*: smoke **content**,
-  cuDNN-nondeterminism-as-metric-error (U36), collapse/constant-output diagnosis, "bug vs real effect." This
-  file makes training *run and stay finite*; that skill judges whether the converged result is *true*.
+- **`references/verifying/methodology.md`** — owns *is-the-number-real*: smoke **content**,
+  cuDNN-nondeterminism-as-metric-error, collapse/constant-output diagnosis, "bug vs real effect." This
+  file makes training *run and stay finite*; that page judges whether the converged result is *true*.
 - **`references/run-remote/spot-resilience.md`** — checkpoint cadence so a divergence-and-resume (P12) loses minimal work.
 - **`references/run-remote/multinode.md`** — NCCL/precision interactions in DDP (all-reduce dtype, loss-scale sync) for
   multi-node runs; single-box users skip.

@@ -40,7 +40,7 @@ those failures cost the same whether or not a meter is running.
 - **Env contract — the one rule that does NOT relax:** on a machine you keep, **never run a train/install in
   conda `base`.** Enumerate (`conda env list`), pick the project env (or ask), and confirm the interpreter
   (`python -c "import sys; print(sys.executable)"`) is under `…/envs/<proj>/` before the real command. Full
-  rules, fully inlined → **REQUIRED:** `references/run-local/env-hygiene.md`. This is the opposite of a rental,
+  rules, fully inlined → `references/run-local/env-hygiene.md`. This is the opposite of a rental,
   where the prebuilt `base`/image *is* the env — here `base` must stay pristine.
 - **Launch + detach:** confirm the GPU is visible, pin the card, then detach from the terminal so closing the
   shell / sleeping the laptop doesn't kill the run → `references/run-local/launch.md`:
@@ -50,8 +50,7 @@ those failures cost the same whether or not a meter is running.
   ```
 - **Multi-GPU on the box:** `torchrun --standalone --nnodes=1 --nproc-per-node=<#gpus>` →
   `references/run-local/multi-gpu.md`. Multiple instances? That's `run-remote/multinode.md`, not this profile.
-- **State the seed/determinism in the run itself** — no platform does it for you (**REQUIRED:**
-  `references/verifying/methodology.md`).
+- **State the seed/determinism in the run itself** — no platform does it for you (`references/verifying/methodology.md`).
 
 → **verify:** the launch interpreter prints `True` for CUDA and the env path is under your project env.
 
@@ -76,8 +75,8 @@ up anything irreplaceable yourself: a disk you own has **no platform snapshot** 
 
 - **Egress:** your own internet — no platform egress charge (your ISP's cap/speed still bound you). Download
   weights/datasets directly; there is no fatter "on-box pipe" to prefer because the box *is* local.
-- **China mirror:** only if **your** connection sits behind the GFW — then `export
-  HF_ENDPOINT=https://hf-mirror.com` (detail: `references/run-remote/china-network.md`); otherwise irrelevant.
+- **China mirror:** only if **your** connection sits behind the GFW — then, for public files,
+  `export HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_IMPLICIT_TOKEN=1` (detail: `references/run-remote/china-network.md`); otherwise irrelevant.
 - **Port exposure:** services are already on localhost — TensorBoard is just `tensorboard --logdir runs/`
   then open `http://localhost:6006`. No SSH tunnel, no console port-forward.
 
@@ -103,9 +102,7 @@ your machine's wear — real, but not a billing meter you must race.
 
 What replaces the teardown ritual is mundane cleanup on **your** terms: when a run is done, free the GPU (kill
 leftover `python` so a zombie doesn't pin VRAM for the next run → `references/run-local/local-oom.md` LO3) and
-prune scratch checkpoints. There is no Iron Law "verify-before-teardown" here because **nothing is being torn
-down** — the artifacts are already on your disk. (If you ever rent a box to offload a job, that *run* follows
-the matching rental profile's teardown law, not this one.)
+prune scratch checkpoints. Nothing is torn down here: the artifacts are already on your disk.
 
 ## 6. DAEMON TOOL
 
@@ -152,19 +149,16 @@ Same triage as `profiles/generic-ssh.md` §7 debugging, minus the `ssh` wrapper.
 empty `tmux ls` after a vanished log ⇒ LOC4; an OOM line in `dmesg` ⇒ host-RAM kill
 (`references/run-local/local-oom.md` LO1) rather than a rental cgroup cap.
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for your own box:
+For `scripts/node_run.sh.template`:
 
+```sh
+CODE=$HOME/proj
+RUNS=$HOME/proj/runs
+PY=$HOME/miniconda3/envs/<env>/bin/python
+SETUP=:
+STOP_CMD=:
+DEADMAN_SECONDS=0
+export HF_HOME=$HOME/proj/.hf        # so the model cache lands on the disk you chose
 ```
-DATA_DIR=$HOME/proj         (working dir / data on your local disk)
-DURABLE_DIR=$HOME/proj      (durable = your own disk; it IS local — no "pull to local" step, but back up irreplaceables yourself)
-PROXY_HOOK=                 (none; set HF_ENDPOINT=https://hf-mirror.com only if YOUR connection is behind the GFW)
-CRED_FILE=~/.netrc          (on your local disk; reference tokens by env-var name, never inline a key)
-SCRATCH=*.latest.pth and periodic checkpoints  (prune on success; keep best + tiny eval JSONs)
-HF_HOME=$HOME/proj/.hf      (redirect off ~/.cache so the model cache lands on the data disk you chose)
-DETACH=tmux                 (the swappable plug — tmux or nohup; no sbatch/Job/commit here)
-```
-
-There is no teardown verb to wire in (§5 is n/a) and no platform proxy — the only knobs that matter are the
-ones that keep artifacts on the disk you intend and the env pinned to your project, not `base`.

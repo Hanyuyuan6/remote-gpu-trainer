@@ -21,7 +21,7 @@ spine but diverge on **what survives a stop**, **whether a stopped data disk sti
 any) academic proxy** ships. Treat AutoDL (`profiles/autodl.md`) as the reference implementation; this profile
 records only the deltas, at the FAMILY level first, then a per-platform comparison table.
 
-> **Surface to the user up front (principle #10):** ⚠️ Danger clocks (per platform, §5) — a **stopped instance is auto-released** (Gpushare ~10 days, others vary) → data gone; **LanRui's 数据盘 bills while stopped**; Gpushare's **`/hy-tmp` is wiped 24 h after stop** and `/root` resets to the image. Conveniences — built-in **JupyterLab / TensorBoard** quick-tools (all four); **declare any custom port at rent time** ("高级选项") — it can't be opened later.
+> **Surface to the user up front:** ⚠️ Danger clocks (per platform, §5) — a **stopped instance is auto-released** (Gpushare ~10 days, others vary) → data gone; **LanRui's 数据盘 bills while stopped**; Gpushare's **`/hy-tmp` is wiped 24 h after stop** and `/root` resets to the image. Conveniences — built-in **JupyterLab / TensorBoard** quick-tools (all four); **declare any custom port at rent time** ("高级选项") — it can't be opened later.
 
 > Universal gotchas (CRLF, cgroup OOM, silent sync, tmux-holds-script, disk-budget, secrets-off-shared-FS)
 > are NOT restated here — see `references/run-remote/gotchas_universal.md`. The mirror/proxy/download story is NOT
@@ -52,7 +52,7 @@ docs recommend `conda create -p /hy-netdisk/myenv`, never `/hy-tmp` (GS5).
 → **verify:** `ssh <alias> 'python -c "import torch;print(torch.cuda.is_available())"'` returns `True`
 against the *prebuilt* interpreter, before any install.
 
-## 2. STORAGE MODEL  *(survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 **The family-level trap that breaks ported AutoDL habits: `/root` (the system disk) is NOT durable on every
 platform.** AutoDL persists `/root` across a power-off; here it ranges from "resets to image state on every
@@ -93,7 +93,7 @@ Each platform pairs a **small reset-prone system disk** with a **persistent netw
 
 **Inode caps:** size caps are documented (5 / 20 / 30 / 10 GB free across the four); **explicit inode caps are
 NOT documented by any of them**. The many-small-files metadata-exhaustion risk still transfers to any shared
-FS — measure `df -i <persistent-mount>` on a live instance in Phase 0 rather than assuming a number. Redirect
+FS — measure `df -i <persistent-mount>` on a live instance before launching rather than assuming a number. Redirect
 HF/ModelScope caches off the small system disk → see `references/run-remote/china-network.md` §2.
 
 State the checkpoint mount for §5's teardown verb: write to the **persistent netdisk/数据盘**, never `/root`.
@@ -105,7 +105,7 @@ before stopping (GS5).
 **The entire mirror / proxy / resumable-download story is shared across all CN platforms and lives in
 `references/run-remote/china-network.md` — do NOT duplicate it here.** That reference owns the mirrors table
 (PyPI/conda/HF), `HF_ENDPOINT=https://hf-mirror.com`, the ModelScope fallback, the resumable-download retry
-ladder, the `hf_transfer` hang caution, and the `no_proxy` trap. Only the per-platform **egress accelerator**
+ladder, and the `no_proxy` trap. Only the per-platform **egress accelerator**
 differs and is recorded here (verified per-platform docs 2026-06):
 
 - **Gpushare — has a real academic proxy** (the closest analog to AutoDL's `/etc/network_turbo`):
@@ -115,7 +115,7 @@ differs and is recorded here (verified per-platform docs 2026-06):
   only `*.github.com`, `*.github.io`, `*.githubusercontent.com`, `*.githubassets.com`, `*.huggingface.co`,
   `*.pytorch.org`, `*.kaggle.com` and *restricts every other host*** — `unset http_proxy https_proxy` the
   moment the accelerated pull finishes (GS2), and validate any speed test on the same route the real transfer
-  uses (principle #7). Verified gpushare.com/docs/instance/network_turbo 2026-06.
+  uses. Verified gpushare.com/docs/instance/network_turbo 2026-06.
 - **Matpool** — no one-command egress proxy; ships source-switch scripts under `/public/script/`
   (`switch_conda_source.sh`, `switch_pip_source.sh`, `switch_apt_source.sh`). Fall back to mirrors
   (`references/run-remote/china-network.md`).
@@ -130,7 +130,7 @@ standard OpenSSH (scp/rsync work directly; no proxied-SSH `scp` limitation). San
 `ssh user@ssh.<region>.lanrui-ai.com -p <PORT> -i ~/.ssh/id_rsa` (LanRui — public-key must be uploaded to the
 console first).
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 **These are on-demand-only platforms — there is NO spot bid and NO documented mid-run reclaim.** Do not
 build SIGTERM-grace preemption handling here; aggressive retry-on-preemption is over-engineering on this
@@ -142,15 +142,15 @@ family. The real involuntary-loss vectors are:
 3. **GPU-idle auto-shutdown** stopping a job that merely went quiet between epochs (§7 CN2).
 4. **Platform churn (LanRui)** invalidating any cached domain or console path (§7 LR3).
 
-**Resume hook:** checkpoint-to-durable + load-latest-on-startup (principle #8) is still the right spine — here
+**Resume hook:** checkpoint-to-durable + load-latest-on-startup is still the right spine — here
 it guards against a forgotten stop, a 10-day auto-release, and a `/hy-tmp` 24 h wipe, not a spot kill. The
 cadence formula in `references/run-remote/spot-resilience.md` still applies if a job is long enough to span a forced stop.
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+## 5. TEARDOWN / BILLING 
 
 **The meter-stop verb is per-platform — bind it from the table below before clicking anything.** NO
 释放 / 归还 / 销毁数据盘 and no file-delete until the teardown gate passes and the user has approved the
-cost-affecting action (teardown gate: `references/run-remote/lifecycle_checklist.md` Phase 5).
+cost-affecting action (`SKILL.md` step 9).
 
 | Platform | Meter-stop verb | What it preserves | Cost trap |
 |---|---|---|---|
@@ -182,7 +182,7 @@ re-attachable session.
 
 tmux survives an **SSH drop** but **NOT** an instance **stop/restart** on any platform (on Gpushare the restart
 resets `/root`, taking the tmux server and any `/root` logs with it) — so the durable spine is
-checkpoint-to-persistent-disk (§2, principle #8), not the tmux session. LanRui additionally supports
+checkpoint-to-persistent-disk (§2), not the tmux session. LanRui additionally supports
 **multi-machine multi-GPU distributed training** — if used, see `references/run-remote/multinode.md`.
 
 ## 7. TOP GOTCHAS  *(platform-pinned; universal ones → `references/run-remote/gotchas_universal.md`)*
@@ -199,7 +199,7 @@ RAM. Audit with `ls <persistent-mount>` after a test stop before trusting it for
 Symptom: a long job dies mid-run with no error; console shows "auto-stopped (idle)". → Root cause: an opt-in
 idle-shutdown policy stopped the instance during a low-GPU-util phase (data loading, eval, between epochs).
 → Fix: disable idle-auto-stop for long jobs, or emit a periodic GPU-touching heartbeat; confirm the policy
-state in Phase 0.
+state before launching.
 
 ### Matpool (matpool.com)
 
@@ -235,7 +235,7 @@ finishes (§3). Same shape as the `no_proxy` trap in `references/run-remote/chin
 
 **GS3 — `/hy-netdisk` absent on unmarked machines.**
 Symptom: scripts referencing `/hy-netdisk` fail on some rentals. → Root cause: the shared netdisk exists only
-on machines marked as supporting 内网存储. → Fix: check `mount | grep hy-netdisk` in Phase 0; fall back to
+on machines marked as supporting 内网存储. → Fix: check `mount | grep hy-netdisk` before launching; fall back to
 personal cloud storage via `oss cp` (OSS tool, ~300 Mbps, compressed archives only) if absent.
 
 **GS4 — stopped instance auto-released at 10 days; arrears purge at day 15.** Symptom: a parked stopped
@@ -275,7 +275,7 @@ non-persistent disk, not the cloud drive.
 §5.) Symptom: a stopped LanRui workspace still accrues cost. → Root cause: the 数据盘
 (`/home/user/datadisk`) bills hourly from creation until *destroyed*, independent of workspace run-state
 (`工作空间停止运行，未销毁的数据盘也将持续计费` — verified docs.lanrui.co storage 2026-06). → Fix: to stop
-all billing, stop the workspace **and** 销毁 the 数据盘 — only after the Iron-Law pull+verify; the 网盘 keeps
+all billing, stop the workspace **and** 销毁 the 数据盘 — only after the results are pulled and verified (`SKILL.md` step 9); the 网盘 keeps
 the data.
 
 **LR2 — shared `netdisk/data` folder mounted into every same-zone workspace → cross-run clobber.** Symptom:
@@ -291,7 +291,7 @@ cached LanRui path.
 
 ### Platform-specific debugging
 
-Before trusting a run, in Phase 0 (per platform):
+Before trusting a run, check on each platform:
 - **Confirm persistence path is real, not `/root`.** `mount | grep -E 'mnt|hy-netdisk|cloud|datadisk|netdisk'`
   then `touch <persistent-mount>/.probe && ls -l <persistent-mount>/.probe`. On Gpushare also confirm
   `/hy-netdisk` is present (GS3) — `mount | grep hy-netdisk` (absent on unmarked machines).
@@ -313,28 +313,21 @@ Before trusting a run, in Phase 0 (per platform):
   <session>` or `tail -f <persistent-mount>/run.log`. A vanished tmux server after a "restart" means `/root`
   reset (GS1) — the log must live on the persistent mount to survive.
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Parameterize the `scripts/` templates per platform. `PROXY_HOOK`, `HF_HOME`, and the mirror env all defer to
-`references/run-remote/china-network.md`; only the **mounts** truly differ.
+For `scripts/node_run.sh.template`:
 
-| Var | Matpool | Gpushare | Featurize | LanRui |
+| Setting | Matpool | Gpushare | Featurize | LanRui |
 |---|---|---|---|---|
-| `DURABLE_DIR=` (durable) | `/mnt` | `/hy-netdisk` | `/home/featurize` (+`/cloud`) | `/home/user/datadisk` (or `/home/user/netdisk/data`) |
-| `DATA_DIR=` (fast/ephemeral) | `/root` | `/hy-tmp` (24 h post-stop wipe) | local tmp | `/home/user/datadisk` scratch |
-| `SCRATCH=` (local, prune) | `/root` | `/hy-tmp` | local tmp | 数据盘 scratch |
-| `HF_HOME=` | `/mnt/.cache/hf` | `/hy-netdisk/.cache/hf` | `/cloud/.cache/hf` | `/home/user/datadisk/.cache/hf` |
-| `PROXY_HOOK=` | (mirrors only) | `export …turbo.gpushare.com:<PORT>…` then `unset` | (mirrors only) | (mirrors only) |
-| `CRED_FILE=""` (no file — env var) | `$WANDB_API_KEY` / `$HF_TOKEN` on **ephemeral** disk, never the shared netdisk | same | same | same |
-| `DETACH=` | tmux | tmux | tmux | tmux |
+| `RUNS` (survives a stop) | `/mnt/<project>` | `/hy-netdisk/<project>` (`/hy-tmp` is wiped 24 h after a stop) | `/home/featurize/<project>` | `/home/user/datadisk/<project>` |
+| `PY` | the interpreter §1 names; `which python` on the machine shows it | same | same | same |
+| `HF_HOME` | `/mnt/.cache/hf` | `/hy-netdisk/.cache/hf` | `/cloud/.cache/hf` | `/home/user/datadisk/.cache/hf` |
+| `SETUP` | `:` | `export …turbo.gpushare.com:<PORT>…`, unset again for domestic sources | `:` | `:` |
+| `STOP_CMD` | per §5; use `:` until you have seen that the stop keeps `RUNS` | same | same | same |
 
-`CRED_FILE=""` because on these CN platforms the credential is an **env var** (or `.netrc`) on the ephemeral
-disk, not a file on the netdisk — leave it empty so run_one's `[ -n "$CRED_FILE" ]` guard skips the file read
-and `$WANDB_API_KEY` / `$HF_TOKEN` pass through from the platform env.
-
-Common to all: the credential lives in an env var or `.netrc` on the **ephemeral system disk**, never on the
-shared/persistent netdisk (a shared `data` folder mounted into every same-zone workspace, like LanRui's, is
-especially leaky — universal secrets-off-shared-FS gotcha in `references/run-remote/gotchas_universal.md`).
+Credentials arrive as environment variables or `.netrc` on the machine's own disk, never on the shared netdisk (LanRui
+mounts its `data` folder into every workspace in the zone). A Hugging Face login is stored in `HF_HOME`, so set
+`HF_TOKEN_PATH=$HOME/.hf/token` beside it.
 
 ## 9. Per-platform comparison — porting an AutoDL workflow
 

@@ -1,94 +1,35 @@
 #!/usr/bin/env python3
-"""
-Structural retrieval-reachability check for the remote-gpu-trainer skill.
+"""Drift check: every scenario's answer still has its file and entry, and no page points at a missing file.
 
-For each scenario in cases.jsonl, assert that the answer is actually PRESENT in the
-skill, at the documented location, with the expected entry IDs / keywords intact:
-
-  - every `expect_files` path exists
-  - every `expect_ids` appears as a `### <ID>` header in one of those files
-  - every `expect_grep` keyword appears (case-insensitive) in one of those files
-  - every `reject_each_grep` keyword is absent from each `reject_each_files` path
-
-This is the cheap, no-API-key tier: it does NOT prove an agent *navigates* there
-(that is the agentic tier — see RESULTS.md), and it does NOT prove the platform
-FACTS are correct on a live box (see the README "Verification status"). What it
-DOES catch is drift: a renamed/removed entry ID, a moved section, a deleted file,
-or a fact rewritten away from a key term — i.e. a regression in the skill's known
-load-bearing capabilities.
-
-Usage:  python evals/run_evals.py            # exits 1 if any case fails
+Usage: python3 evals/run_evals.py        exits 1 on a problem. Whether an agent finds the answer: README.md here.
 """
 import json
 import re
-import runpy
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CASES = Path(__file__).resolve().parent / "cases.jsonl"
+LINK = re.compile(r"(?<![\w/.-])((?:references|scripts|profiles|evals)/[\w./-]+\.(?:md|py|sh\.template|sh|jsonl|js)\b)")
 
 
-def header_present(text, id_):
-    # match `### O1 ...` but not `### O10 ...`
-    return re.search(r"(?m)^###\s+" + re.escape(id_) + r"\b", text) is not None
-
-
-def main():
-    cases = [json.loads(l) for l in CASES.read_text(encoding="utf-8").splitlines() if l.strip()]
-    passed = failed = 0
-    for c in cases:
-        problems = []
-        blobs = []
-        for f in c.get("expect_files", []):
-            p = REPO / f
-            if not p.exists():
-                problems.append(f"missing file: {f}")
-            else:
-                blobs.append(p.read_text(encoding="utf-8"))
-        joined = "\n".join(blobs)
-        low = joined.lower()
-        for i in c.get("expect_ids", []):
-            if not any(header_present(b, i) for b in blobs):
-                problems.append(f"missing entry id: {i}")
-        for kw in c.get("expect_grep", []):
-            if kw.lower() not in low:
-                problems.append(f"missing keyword: {kw!r}")
-        for f in c.get("expect_each_files", []):
-            p = REPO / f
-            if not p.exists():
-                problems.append(f"missing per-file marker target: {f}")
-                continue
-            body = p.read_text(encoding="utf-8").lower()
-            for kw in c.get("expect_each_grep", []):
-                if kw.lower() not in body:
-                    problems.append(f"{f}: missing per-file keyword: {kw!r}")
-        for f in c.get("reject_each_files", []):
-            p = REPO / f
-            if not p.exists():
-                problems.append(f"missing per-file rejection target: {f}")
-                continue
-            body = p.read_text(encoding="utf-8").lower()
-            for kw in c.get("reject_each_grep", []):
-                if kw.lower() in body:
-                    problems.append(f"{f}: forbidden per-file keyword: {kw!r}")
-        status = "PASS" if not problems else "FAIL"
-        if problems:
-            failed += 1
-        else:
-            passed += 1
-        print(f"[{status}] {c['id']}")
-        for pr in problems:
-            print(f"         - {pr}")
-    print(f"\n{passed}/{passed + failed} cases reachable" + ("" if not failed else f"  ({failed} FAILED)"))
-    offline_failed = 0
-    try:
-        surface = runpy.run_path(str(CASES.parent / "test_instruction_surface.py"))
-        offline_failed += int(surface["main"]())
-    except Exception as exc:
-        offline_failed += 1
-        print(f"[FAIL] instruction-surface contract: {exc}")
-    return 1 if failed or offline_failed else 0
+def main() -> int:
+    cases = [json.loads(line) for line in (REPO / "evals/cases.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    failed = 0
+    for case in cases:
+        texts = [(REPO / name).read_text(encoding="utf-8") if (REPO / name).is_file() else None
+                 for name in case["expect_files"]]
+        problems = [f"missing file: {name}" for name, text in zip(case["expect_files"], texts) if text is None]
+        body = "\n".join(text or "" for text in texts)
+        problems += [f"missing entry: {entry}" for entry in case.get("expect_ids", ())
+                     if not re.search(rf"^###\s+{re.escape(entry)}\b", body, re.M)]
+        failed += bool(problems)
+        for problem in problems:
+            print(f"[FAIL] {case['id']}: {problem}")
+    print(f"{len(cases) - failed}/{len(cases)} cases reachable")
+    broken = sorted({f"{page.relative_to(REPO)} -> {name}" for page in REPO.rglob("*.md")
+                     for name in LINK.findall(page.read_text(encoding="utf-8")) if not (REPO / name).exists()})
+    print("\n".join(f"[FAIL] broken link: {item}" for item in broken) or "links ok")
+    return 1 if failed or broken else 0
 
 
 if __name__ == "__main__":

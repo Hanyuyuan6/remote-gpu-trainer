@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run a queue of jobs on a rented node with nobody watching, then power the node off.
+#
+# Copy it to the node, set the block below from profiles/<platform>.md section 8 (DEADMAN_SECONDS for this job) and start it
+# detached. The waiter in references/run-remote/monitoring_patterns.md reads the log:
+#   tmux new -d -s run 'bash node_run.sh queue.txt >node_run.log 2>&1'
+#   nohup bash node_run.sh queue.txt </dev/null >node_run.log 2>&1 &        (no tmux)
+#
+# queue.txt: one job per line, NAME then COMMAND. The command runs in $CODE, may use $PY, and writes to $RUN_DIR
+# ($RUNS/NAME); it must load its own latest checkpoint at start. Jobs marked DONE are skipped, so the same launch line resumes after a crash or a
+# reboot. Lines may be appended while it runs; never edit this file under a running copy.
+# Put uploads last. Jobs named upload* copy whatever exists, even after failures, so they run every pass without DONE.
+set -uo pipefail
+CODE="${CODE:-/root/PROJECT}"
+RUNS="${RUNS:-/root/autodl-tmp/PROJECT/active}"           # must survive STOP_CMD (profile section 2)
+PY="${PY:-/root/miniconda3/bin/python}"
+SETUP="${SETUP:-source /etc/network_turbo}"               # proxy or module hook, ":" for none
+MIN_FREE_GB="${MIN_FREE_GB:-20}"
+DEADMAN_SECONDS="${DEADMAN_SECONDS:?planned runtime x 1.5 + pull window; 0 for no timer}"
+STOP_CMD="${STOP_CMD:-/bin/sh /usr/bin/shutdown -h now}"  # ":" where stopping the machine loses its disk
+export CODE RUNS PY
+
+queue="${1:?usage: node_run.sh QUEUE}"
+say() { echo "$(date -u +%FT%TZ) $*"; }
+mkdir -p "$RUNS"
+exec 9>"$RUNS/.lock"
+flock -n 9
+case $? in
+    0) ;;
+    1) say "another queue already runs in $RUNS"; exit 1 ;;
+    *) say "flock does not work here (package util-linux): nothing started, no timer set"; exit 1 ;;
+esac
+
+# before the checks: one that fails must not leave the machine on the meter
+if [ "$STOP_CMD" = : ]; then
+    say "STOP_CMD is ':', so nothing here stops the meter: end the rental yourself"
+elif [ "$DEADMAN_SECONDS" -gt 0 ]; then
+    [ -f "$RUNS/deadman.pid" ] && kill "$(cat "$RUNS/deadman.pid")" 2>/dev/null
+    nohup sh -c "sleep $DEADMAN_SECONDS; ($STOP_CMD) || echo 'STOP FAILED, the machine is still on'" 2>&1 9>&- &
+    echo $! >"$RUNS/deadman.pid"
+    say "dead-man timer: stop in $DEADMAN_SECONDS s (pid $(cat "$RUNS/deadman.pid"))"
+fi
+
+exec 3<"$queue" || exit 1
+eval "$SETUP" || { say "setup failed"; exit 1; }
+# a dead card or a full disk shows now, not after hours on the meter
+nvidia-smi --query-gpu=name,memory.used,temperature.gpu --format=csv,noheader || exit 1
+"$PY" -c 'import torch; x = torch.randn(4096, 4096, device="cuda"); assert torch.isfinite(x @ x).all()' || exit 1
+free=$(df -Pk "$RUNS" | awk 'NR == 2 {print int($4 / 1048576)}') || exit 1
+[ "$free" -ge "$MIN_FREE_GB" ] || { say "only $free GB free in $RUNS"; exit 1; }
+
+failed=0
+while read -r name command <&3 || [[ -n $name ]]; do
+    case "$name" in '' | \#*) continue ;; esac
+    export RUN_DIR="$RUNS/$name"
+    marker=$RUN_DIR/DONE
+    [[ $name == upload* ]] && marker=
+    [ -f "$marker" ] && continue
+    mkdir -p "$RUN_DIR"
+    say "START $name"
+    if (cd "$CODE" && PYTHONUNBUFFERED=1 bash -o pipefail -c "$command") </dev/null >>"$RUN_DIR/run.log" 2>&1 3<&- &&
+        (cd "$RUN_DIR" && find -L . -type f ! -name SHA256SUMS -print0 | xargs -0 sha256sum >SHA256SUMS) &&
+        { [ -z "$marker" ] || touch "$marker"; }; then
+        say "FINISHED $name"
+    else
+        failed=$((failed + 1))
+        say "FAILED $name, see $RUN_DIR/run.log"
+    fi
+done
+say "QUEUE END, $failed failed"
+sh -c "$STOP_CMD" || { say "STOP FAILED, the machine is still on"; exit 1; }
+[ "$failed" -eq 0 ]

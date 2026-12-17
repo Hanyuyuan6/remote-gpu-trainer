@@ -9,8 +9,7 @@ the reference docs and scripts instruct an agent to invoke.
 1. ABSORBED FIRST-PARTY CONTENT
 -------------------------------
 
-The verification layer (references/verifying/ and scripts/wandb_forensics.py)
-incorporates content merged in from the author's previously separate
+The verification layer (references/verifying/) incorporates content merged in from the author's previously separate
 `verifying-dl-experiments` skill, which was authored by the same copyright
 holder and released under the MIT License. That content is redistributed here
 under this skill's MIT License (see LICENSE). No third-party copyright attaches

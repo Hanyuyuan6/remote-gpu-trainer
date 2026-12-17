@@ -19,15 +19,14 @@ local_nvme: host-dependent
 One-line purpose: the lowest-common-denominator profile for a box where **SSH is the only control
 channel and teardown is manual** — every other platform profile is a *diff* against this baseline.
 
-> **Surface to the user up front (principle #10):** ⚠️ Danger clock — there is usually **no auto-release / idle timer to save you**: a forgotten box **bills 24/7** until you tear it down, and teardown is entirely manual (no platform safety net). Reality — you **expose ports yourself** (an `ssh -L` tunnel for TB/Jupyter); on Slurm a job dies at **walltime** — design the requeue.
+> **Surface to the user up front:** ⚠️ Danger clock — there is usually **no auto-release / idle timer to save you**: a forgotten box **bills 24/7** until you tear it down, and teardown is entirely manual (no platform safety net). Reality — you **expose ports yourself** (an `ssh -L` tunnel for TB/Jupyter); on Slurm a job dies at **walltime** — design the requeue.
 
-Read this whole file before Phase 0 on any unbranded rental, then jump to the matching sub-section
+Read this whole file before launching on any unbranded rental, then jump to the matching sub-section
 (Slurm / Kubernetes / Colab-Kaggle) if the backend is a scheduler, a cluster, or a notebook.
 **Universal gotchas are NOT restated here** — see `references/run-remote/gotchas_universal.md`.
 
 The one load-bearing abstraction every backend below solves differently: **detach the job from the
-connection, and make the result survive the session ending** — checkpoint-to-durable + idempotent resume
-(principle #8) is the invariant, and the detach primitive (tmux / sbatch / Job / commit) the swappable plug.
+connection, and make the result survive the session ending** — checkpoint-to-durable + idempotent resume is the invariant, and the detach primitive (tmux / sbatch / Job / commit) the swappable plug.
 
 ## 1. LAUNCH
 
@@ -35,8 +34,10 @@ connection, and make the result survive the session ending** — checkpoint-to-d
   the workflow says `ssh gpu-box`. There is **no platform API, console, or CLI** — SSH is the *only*
   control channel (this is what makes the box "generic"). Set the alias per `references/run-remote/ssh_transport.md`.
 - **Push code:** `rsync -avz --partial ./proj/ gpu-box:~/proj/` — resumable, delta-only on re-syncs;
-  prefer over `scp` (a reset `scp` restarts from zero). Pull results the same way, reversed.
-- **Download weights/datasets ON the box** unless a measured probe shows the local leg is faster (entrypoint step 9): `ssh gpu-box 'cd ~/proj &&
+  prefer over `scp` (a reset `scp` restarts from zero). Pull results with
+  `rsync -aL --partial-dir=.rsync-partial gpu-box:proj/runs/<run>/ ./pulled/<run>/`: plain `-a` brings a link instead of
+  the checkpoint behind it.
+- **Download weights/datasets ON the box** unless a measured probe shows the local leg is faster (`SKILL.md` step 8): `ssh gpu-box 'cd ~/proj &&
   hf download <repo> --local-dir data'` (or `aws s3 cp`, `wget`). The box almost always has a fatter,
   cheaper pipe to HF/S3 than a home connection — pushing a 50 GB checkpoint over a residential uplink
   is the classic self-inflicted stall. Use `huggingface-skills:hf-cli` when installed; otherwise use
@@ -44,12 +45,11 @@ connection, and make the result survive the session ending** — checkpoint-to-d
 - **Env contract:** whatever the host ships. There is no prebuilt "base" guarantee — inspect
   `which python && python -V && nvidia-smi` first. If the image has a usable env, treat it as AutoDL's
   base (do not `conda create` on a throwaway box); if it is bare, `conda create` / `venv` once and
-  pin it. State the seed/determinism in the run itself — no platform does it here (**REQUIRED:**
-  `references/verifying/methodology.md`).
+  pin it. State the seed/determinism in the run itself — no platform does it here (`references/verifying/methodology.md`).
 
 → **verify:** `ssh gpu-box 'python -c "import torch;print(torch.cuda.is_available())"'` prints `True`.
 
-## 2. STORAGE MODEL  *(the survival matrix — principle #4)*
+## 2. STORAGE MODEL
 
 The box gives **one persistent disk that is yours to manage** — no shared FS, no platform quota
 service, no automatic reclamation. *Measure, never assume:* run `df -h && df -i <mount>` live on the
@@ -70,15 +70,16 @@ actual mount with `du`, clean by value (keep tiny eval JSONs, prune large period
 ## 3. NETWORK
 
 - **Egress/proxy:** host-dependent; there is no platform proxy hook. If the box sits behind the GFW,
-  set the mirror manually — `export HF_ENDPOINT=https://hf-mirror.com` (or `HF_HUB_ENABLE_HF_TRANSFER=1`
-  off-GFW) — and validate the speed test on the **same route** the real transfer uses (principle #7).
+  set the mirror manually, for public files only —
+  `export HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
+  (without the second, your token goes to the mirror) — and validate the speed test on the **same route** the real transfer uses.
 - **Port exposure:** expose services yourself. TensorBoard / Jupyter ride an SSH tunnel from the
   local machine: `ssh -L 6006:localhost:6006 gpu-box` then open `http://<localhost>:6006`. There is
   no console port-forward button.
 - **SSH flavor:** direct-TCP key-based SSH — `scp`/`rsync` work normally (unlike the proxied SSH on
   some rental platforms). If the provider hands out a non-standard port, pin it in the alias.
 
-## 4. SPOT / INTERRUPTION + RESUME  *(principle #7/#8)*
+## 4. SPOT / INTERRUPTION + RESUME 
 
 A bare on-demand box has **no spot/preemption model by default** — it runs until manually stopped, so
 the interruption to design against is an **SSH drop**, not an eviction. Without a detach primitive an
@@ -90,7 +91,7 @@ unconditionally on startup so the *identical launch command* resumes. Cadence fo
 pattern → `references/run-remote/spot-resilience.md`. (Spot-rented bare boxes exist — if the provider can evict,
 treat it like the vast.ai profile: tiny/zero grace, checkpoint continuously.)
 
-## 5. TEARDOWN / BILLING  *(principle #9 + the Iron Law)*
+## 5. TEARDOWN / BILLING 
 
 **Teardown is MANUAL and is the number-one cost failure on this profile.** Nothing reclaims the box:
 no idle timer, no auto-release, no scheduler that ends the job. **A forgotten box bills 24/7** — an
@@ -98,31 +99,22 @@ overnight idle instance is the most expensive single mistake on metered hardware
 
 - The meter-stopping action is **provider-manual** (a console "stop"/"destroy", a `terminate` API, or
   a phone call) — and on most bare rentals it is **irreversible** (deletes the disk).
-- "Verify custody, then stop" is a **mandatory final phase**, not an afterthought: NO stop / destroy /
-  `terminate` until the teardown gate passes and the user has approved the cost-affecting action
-  (teardown gate: `references/run-remote/lifecycle_checklist.md` Phase 5). If a separate
-  verification-before-completion skill is installed, invoke it; otherwise enforce this skill's exact
-  manifest + independent-consumer gate. Local `PULL_VERIFIED.json` applies only to a local delivery.
+- Bring the results back, check them, then ask the user to stop the machine (`SKILL.md` steps 8 and 9).
 
 ## 6. DAEMON TOOL
 
 - **`tmux`** is the detach primitive: `tmux new -s train` → run inside → `Ctrl-b d` to detach;
-  `tmux attach -t train` to reattach, `tmux ls` to reconcile a watcher against the real session
-  (principle #3). It survives an SSH drop; it does **not** survive a box reboot — relaunch after one.
+  `tmux attach -t train` to reattach, `tmux ls` to reconcile a watcher against the real session. It survives an SSH drop; it does **not** survive a box reboot — relaunch after one.
 - **Fallback** when tmux is absent and cannot be installed: `nohup <cmd> </dev/null >log 2>&1 &` then
   `disown`. Always redirect stdin from `/dev/null` so the job never blocks reading the terminal.
-- **No native queue** — the operator IS the scheduler, monitor, and janitor. Use the parameterized
-  `scripts/run_queue.sh.template` for a resumable serial queue; never edit a queue script while it is
-  being read (principle #6 — version the filename).
+- **No native queue** — `scripts/node_run.sh.template` is a resumable serial queue.
 
 ## 7. TOP GOTCHAS  (platform-pinned; universal ones → `references/run-remote/gotchas_universal.md`)
 
 - **GEN1 — Forgotten box bills 24/7.** Symptom: a week-old invoice for an instance that finished
   training on day one. → Root cause: nothing on a bare box reclaims it; the human is the only janitor.
-  → Fix: make teardown a tracked Phase-5 step; after the verified pull, prompt the user to stop/destroy
-  (never auto-act — principle #9); for cross-session safety use the current host's verified reminder/
-  automation capability only to re-wake or poll a hosted tracker. A cloud reminder cannot SSH with a
-  local key; provider mappings → `references/run-remote/monitoring_patterns.md` §7.
+  → Fix: after the verified pull, ask the user to stop or destroy it, and say so again next session until it is
+  done.
 - **GEN2 — SSH drop kills the run (no tmux).** Symptom: training dies the moment the laptop sleeps or
   the network blips. → Root cause: the job is a child of the SSH shell; the drop sends SIGHUP.
   → Fix: launch inside `tmux` (or `nohup … & disown`) **before** the long run starts — not after it is
@@ -133,8 +125,8 @@ overnight idle instance is the most expensive single mistake on metered hardware
   `references/run-remote/gotchas_universal.md`.
 - **GEN5 — Heavy DL static-checked on the wrong machine.** Symptom: an OOM or a CUDA mismatch only
   reproduces on the box. → Root cause: static/import checks ran locally, the real compute is remote.
-  → Fix: run the cheap CPU smoke locally (Phase 2), run the heavy DL **on the box**; for the
-  bug-vs-effect call once it runs, defer to **REQUIRED:** `references/verifying/methodology.md`.
+  → Fix: run the cheap CPU smoke locally, run the heavy DL **on the box**; for the
+  bug-vs-effect call once it runs, defer to `references/verifying/methodology.md`.
 - **GEN6 — A box reboot silently orphans the run (`tmux` does not survive it).** Symptom: a detached
   job vanishes with a clean `dmesg`, idle GPU, and low `uptime`; `tmux ls` shows no sessions.
   → Root cause: `tmux`/`nohup` survive an SSH drop but **not** a host reboot — the rental rebooted (host
@@ -145,11 +137,11 @@ overnight idle instance is the most expensive single mistake on metered hardware
 - **GEN7 — A second concurrent run silently halves throughput by oversubscribing the GPU.** Symptom: two
   training runs on the "same idle GPU" both crawl, or the second OOMs on a card that looked free.
   → Root cause: a bare box has **no scheduler** — nothing prevents two processes sharing one GPU, so they
-  contend for VRAM and SM time. → Fix: the operator *is* the scheduler — serialize with the
-  `run_queue.sh` template, or pin each run to a distinct card with `CUDA_VISIBLE_DEVICES=<n>`; check
+  contend for VRAM and SM time. → Fix: the operator *is* the scheduler — serialize with
+  `scripts/node_run.sh.template`, or pin each run to a distinct card with `CUDA_VISIBLE_DEVICES=<n>`; check
   `nvidia-smi` for an existing holder before every launch (zombie holders → U11).
 - **GEN8 — Watching a poll connection, not the run, declares a false death.** → U3 in
-  `references/run-remote/gotchas_universal.md` (robust short-connection poll template → U17).
+  `references/run-remote/gotchas_universal.md`; the waiter is in `references/run-remote/monitoring_patterns.md`.
 
 ### Platform-specific debugging (bare SSH)
 
@@ -164,21 +156,23 @@ self-kills instead of half-open hanging:
 - **Disk before it bites:** `ssh gpu-box 'df -h <mount>; df -i <mount>'` — inodes hit 100% before bytes (U7); the byte-hog often hides in `~/.cache/huggingface` (`du -sh ~/.cache/huggingface/hub/models--* | sort -rh`).
 - **Stuck download?** A transfer with a live process but a flat `df` is stalled, not progressing —
   `ssh gpu-box 'ls -la --time-style=+%H:%M data/*.tmp; df -h <mount>'`; if the size has not moved, kill and
-  resume the per-dir loop (`scripts/download_loop.sh`, U12), never restart from zero.
+  resume with `rsync -aL --partial-dir=.rsync-partial` (U12), never restart from zero.
 
-## 8. SCRIPT OVERRIDES
+## 8. SETTINGS
 
-Values to parameterize the `scripts/` templates for a bare-SSH box:
+For `scripts/node_run.sh.template`:
 
+```sh
+CODE=$HOME/proj
+RUNS=$HOME/proj/runs
+PY=python                     # whatever section 1 found
+SETUP=:                       # behind the GFW: the two exports of section 3
+STOP_CMD=:                    # nothing reclaims this machine; stop it by hand in the provider's console
+DEADMAN_SECONDS=0
+export HF_HOME=$HOME/proj/.hf # off the default ~/.cache, onto the data disk
 ```
-DATA_DIR=$HOME/proj    (working dir / data disk on the box)
-DURABLE_DIR=$HOME/proj (durable mount; restore canonical bytes to an independent consumer before teardown)
-PROXY_HOOK=        (none by default; set HF_ENDPOINT=https://hf-mirror.com only if behind the GFW)
-CRED_FILE=~/.netrc on the box's local disk, streamed in via stdin — never onto a shared/durable FS
-SCRATCH=*.latest.pth and periodic checkpoints  (prune on success; keep best + tiny eval JSONs)
-HF_HOME=$HOME/proj/.hf  (redirect off the default ~/.cache so it lands on the data disk)
-DETACH=tmux            (the swappable plug — replaced by sbatch / Job / commit in the diffs below)
-```
+
+Slurm, Kubernetes and notebooks replace tmux and the timer with their own scheduler, below.
 
 ## THIN DIFF — SLURM  *(sbatch replaces tmux)*
 
@@ -246,7 +240,7 @@ wrap `srun` *inside* an `sbatch` script for long runs.
 - **SLURM5 — `$TMPDIR` checkpoints evaporate when the job ends.** Symptom: a requeued/array job finds an
   empty checkpoint dir. → Root cause: node-local `$TMPDIR` is wiped at job end; only the shared parallel
   FS persists across a requeue or a different node. → Fix: stage *scratch* to `$TMPDIR` for speed, but
-  write **checkpoints to `/scratch/$USER`**; never point `DURABLE_DIR` at node-local storage.
+  write **checkpoints to `/scratch/$USER`**; never point `RUNS` at node-local storage.
 
 ### Slurm debugging (squeue / sacct / cgroup triage)
 
@@ -261,8 +255,8 @@ wrap `srun` *inside* an `sbatch` script for long runs.
   — a mismatch ⇒ SLURM3 (`--gres`/`--gpus-per-task` not on the `srun`).
 - **Multi-node hang** (job RUNNING, no progress) ⇒ NCCL/fabric, not Slurm → `references/run-remote/multinode.md`.
 
-**Slurm OVERRIDES:** `DETACH=sbatch` · `DURABLE_DIR=/scratch/$USER/proj` (durable) + `DATA_DIR=$TMPDIR`
-(node-local, wiped) · `PROXY_HOOK=module load cuda` · teardown=`n/a (watch sacct + fairshare)`.
+**Slurm settings:** launch with `sbatch` · `RUNS=/scratch/$USER/proj` (durable), scratch in `$TMPDIR` (node-local, wiped)
+· `SETUP='module load cuda'` · `STOP_CMD=:` · nothing to tear down (watch `sacct` and fairshare).
 
 ## THIN DIFF — KUBERNETES  *(a Job manifest replaces the shell)*
 
@@ -349,10 +343,9 @@ each failure creates a *new* pod, it does not restart the old one; verified kube
 - **Is the PVC bound and mounted?** `kubectl get pvc` (`Bound`?) and `kubectl describe pod <p>` Volumes
   section — an unbound PVC stalls the pod in `Pending`.
 
-**K8s OVERRIDES:** `DETACH=k8s-job` · `DURABLE_DIR=/checkpoints` (PVC mount — required; RWX for multi-node)
-· `CRED_FILE=""` — credentials arrive as a K8s Secret mounted as an env var (WANDB_API_KEY / HF_TOKEN),
-never a file on disk and never baked into the image layer, so run_one's `[ -n "$CRED_FILE" ]` guard skips
-the file read and the env var passes through · teardown=`kubectl delete` **+** scale the node pool down.
+**K8s settings:** launch as a Job · `RUNS=/checkpoints` (PVC mount, required; RWX for multi-node) · `STOP_CMD=:` ·
+credentials arrive as a K8s Secret exposed as environment variables (`WANDB_API_KEY`, `HF_TOKEN`), never a file on disk
+and never in the image · teardown: `kubectl delete` **and** scale the node pool down.
 
 ## THIN DIFF — COLAB / KAGGLE  *(not SSH-orchestratable)*
 
@@ -410,7 +403,7 @@ the baseline — the work cannot be kept alive long enough.
 - **NB4 — `/content` (Colab) and `/kaggle/temp` are scratch, not durable.** Symptom: results written to
   `/content/...` or `/kaggle/temp` vanish on disconnect. → Root cause: only Drive (Colab) and
   `/kaggle/working` (Kaggle committed output) survive the session; everything else is ephemeral. → Fix:
-  point `DURABLE_DIR` at the surviving path; never let the final artifact land only on scratch.
+  point `RUNS` at the surviving path; never let the final artifact land only on scratch.
 - **NB5 — Free Colab disconnect mid-epoch with no warning.** Symptom: the session simply dies; there is
   **no SIGTERM, no grace window** to catch. → Root cause: unlike Slurm/K8s, a notebook eviction gives no
   signal — the resume contract is the *only* defense. → Fix: checkpoint every N steps to Drive
@@ -428,7 +421,7 @@ the baseline — the work cannot be kept alive long enough.
 - **Disk full inside the notebook?** `!df -h` — `/kaggle/working` caps at 20 GB; HF cache and intermediate
   files exhaust it fast (U6/U7), prune before the commit's final write.
 
-**Colab/Kaggle OVERRIDES:** `DETACH=`Drive-checkpoint loop (Colab) / Save&Run-All commit (Kaggle) ·
-`DURABLE_DIR=`Drive `/content/drive/MyDrive/proj` (Colab) / `/kaggle/working` (Kaggle) · teardown=`automatic`
+**Colab/Kaggle settings:** launch: a Drive-checkpoint loop (Colab), a Save & Run All commit (Kaggle) ·
+`RUNS`: `/content/drive/MyDrive/proj` (Colab), `/kaggle/working` (Kaggle) · teardown is automatic
 · the pattern, every run: checkpoint every N steps → idempotent resume from cell 1 → keep each run
 under the per-session ceiling → chain runs across sessions.

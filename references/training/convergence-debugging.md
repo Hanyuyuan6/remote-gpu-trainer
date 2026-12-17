@@ -12,7 +12,7 @@ is `references/verifying/methodology.md`.
 - **Loss-function footguns** — O12 double-softmax · O13 BCEWithLogits · O14 CE-target-form · O15 padded-loss-reduction · O16 NLLLoss-needs-log_softmax
 - **Fine-tuning / transfer** — O17 frozen-but-still-in-optimizer · O18 frozen-BN-running-stats · O19 discriminative-LR/forgetting · O20 strict=False-shape-mismatch · O21 LoRA/PEFT-wiring
 - **Training-dynamics dashboard (instrument it)** — O22 update:weight-ratio · O23 actual-LR · O24 GradScaler-scale · O25 dead-ReLU-fraction · O26 weight/grad/act-histograms
-- **Pointers** — precision-stability.md, distributed-launch.md, references/verifying/methodology.md (skill)
+- **Pointers** — precision-stability.md, distributed-launch.md, references/verifying/methodology.md
 
 ## It isn't learning at all — the first-hour triage
 
@@ -160,4 +160,4 @@ is `references/verifying/methodology.md`.
 - **OOM from the optimizer step / activation checkpointing / LoRA-QLoRA memory** → `references/training/oom-memory.md` (M5, M12–M13).
 - **N-GPU effective batch × LR, DeepSpeed accum double-count, find_unused_parameters** → `references/training/distributed-launch.md` (D11, D18, D8).
 - **Dataloader correctness (worker RNG, collate, labels, shuffle) that mimics "won't learn"** → `references/training/data-pipeline.md`.
-- **Is the converged number REAL** (collapse, leakage, train-vs-val, metric validity, seed discipline) → **references/verifying/methodology.md** (**REQUIRED** — every "is the result real" fork above).
+- **Is the converged number REAL** (collapse, leakage, train-vs-val, metric validity, seed discipline) → **references/verifying/methodology.md** (every "is the result real" fork above).

@@ -2,7 +2,7 @@
 
 This layer owns making the distributed job RUN, not hang, and not silently mis-shard; the **inter-node**
 transport (NCCL NIC, fabric-manager, timeout, MTU, elastic restart) is `references/run-remote/multinode.md`
-(**REQUIRED** for any job spanning ≥2 instances).
+(needed for any job spanning ≥2 instances).
 
 ## Table of contents
 
@@ -85,10 +85,11 @@ first job holds ([pytorch#85604](https://github.com/pytorch/pytorch/issues/85604
 
 **Fix**: give each co-located job a unique port **and** disjoint GPUs:
 ```bash
-CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 --master-port=29500 train.py &
-CUDA_VISIBLE_DEVICES=2,3 torchrun --standalone --nproc-per-node=2 --master-port=29600 train.py &
+CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 train.py & a=$!
+CUDA_VISIBLE_DEVICES=2,3 torchrun --standalone --nproc-per-node=2 train.py & b=$!
+wait $a; ra=$?; wait $b; exit $((ra | $?))   # without this a queue takes both for finished and stops the machine
 ```
-Or use `--rdzv-endpoint=localhost:0` to let torchrun pick a free port. Fanning cells across instances
+`--standalone` picks a free port by itself and ignores `--master-port`; to fix the port, leave `--standalone` out. Fanning cells across instances
 instead of one box → `references/run-remote/parallel_ablation.md`.
 
 ### D5 — HF Accelerate: `accelerate launch` reads a config, not torchrun flags
@@ -193,7 +194,7 @@ silent multi-GPU regression.
 **Fix**: scale LR with effective batch (linear-scaling rule as a baseline, with warmup) and record
 `world_size`, per-GPU batch, and effective batch in the run manifest. **This changes the science** —
 declare it; comparing a 1-GPU baseline to an 8-GPU run with unscaled LR is not a clean datapoint
-(**references/verifying/methodology.md** **REQUIRED**).
+(**references/verifying/methodology.md**).
 
 ## FSDP (Fully Sharded Data Parallel)
 
@@ -402,8 +403,8 @@ failures here are "won't start / mis-shards / hangs / slow", not accuracy.
 
 ## Pointers — handled elsewhere
 
-- **Inter-node wire** (NCCL NIC pinning, `nvidia-fabricmanager`, the 1800 s timeout masking a dead rank, jumbo-frame MTU, torchrun/Horovod elastic restart restoring the *group* not the *state*) → `references/run-remote/multinode.md` (**REQUIRED** for ≥2 instances).
+- **Inter-node wire** (NCCL NIC pinning, `nvidia-fabricmanager`, the 1800 s timeout masking a dead rank, jumbo-frame MTU, torchrun/Horovod elastic restart restoring the *group* not the *state*) → `references/run-remote/multinode.md` (needed for ≥2 instances).
 - **Sharding *to fit a model that OOMs*** (the FSDP/ZeRO ladder in cost order, activation checkpointing, offload, LoRA/QLoRA, reading the OOM trace) → `references/training/oom-memory.md`.
-- **Restart-and-resume mechanics** (atomic write, load-latest, cadence, preemption signals) → `references/run-remote/spot-resilience.md`; the spine is `references/run-remote/principles.md` #8.
+- **Restart-and-resume mechanics** (atomic write, load-latest, cadence, preemption signals) → `references/run-remote/spot-resilience.md`.
 - **Single-process vanish** (OOM vs reboot vs SSH-HUP vs manual kill) → `references/run-remote/gotchas_universal.md` U3; **cgroup host-RAM OOM from `num_workers`** → U9; **zombie VRAM after a crashed DDP run** → U11.
-- **Is the resulting number real** (LR-rescaled run, restarted-from-0 run, shuffle staleness, SyncBN necessity, precision change) → **references/verifying/methodology.md** (**REQUIRED** at every "this fix changes the science" note above).
+- **Is the resulting number real** (LR-rescaled run, restarted-from-0 run, shuffle staleness, SyncBN necessity, precision change) → **references/verifying/methodology.md** (needed at every "this fix changes the science" note above).

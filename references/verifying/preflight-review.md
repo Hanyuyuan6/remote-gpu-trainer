@@ -30,5 +30,4 @@ project's own checks. Report what was not covered; passing is not proof of scien
    the code before the GPU run. Fail: a row differs and is not declared, the reported setting or test set was
    picked after seeing test scores, the inverse crime, or methods scored by different metric code.
 
-If the project-audit skill is installed, record the six checks on the rented node as the run-through page that
-project-audit `references/mapping-and-walkthrough.md` W3 describes, so the device and throughput on the page are real.
+Run them on the rented node, so that the device and the throughput you record are real.

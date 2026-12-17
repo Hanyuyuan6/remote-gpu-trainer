@@ -2,188 +2,100 @@
 name: "remote-gpu-trainer"
 description: "AutoDL/vast.ai/RunPod/Lambda/Paperspace远程GPU启动、调试、监控、续训、并行、停止、计算与数据加载优化（榨干GPU）及卡住/OOM/NaN/全零指标排查；可验证状态/selection-best checkpoint/拉回结果。释放实例销毁机器及数据盘，不等同关机。长期镜像/恢复→mirror-research-artifacts。"
 license: MIT
-metadata:
-  last-model-review: "2026-09-15 consolidation: one canonical home per rule; private, dated, and duplicated material removed"
 ---
 
 # Remote GPU Trainer
 
-## Mission
+Take one experiment from a command to a number you can defend, for the least paid GPU time: **run, check, bring back,
+stop**. The agent drives the whole path; the user decides the goal, the money, and anything that destroys data.
 
-Move one experiment through **RUN → VERIFY → DELIVER** with the least control work that safely advances the
-user's outcome. This is the compute/control layer and owns one compute attempt. When the task spans several
-runs, nodes, independent side-effect lanes, or paper-wide closeout, route scheduling and state projection to
-`research-artifact-hygiene` (closeout ledger); do not duplicate a second controller here. Companion skills named
-anywhere in this skill (`research-artifact-hygiene`, `mirror-research-artifacts`, `superpowers:*`,
-`huggingface-skills:*`) are optional separate installs: without one, do the equivalent step with your own tools.
+## What the user decides
 
-## Start with the outcome, not a package
+- **Spending.** Ask once per session, with the goal and the total budget, and write the user's words in the state file.
+  Inside that total, choose and start machines without asking again. A larger total, a new goal or a new session gets one
+  confirming sentence.
+- **Destroying.** Release, terminate, destroy, or deleting anything not provably regenerable: each needs its own yes.
+  A shutdown that keeps the disks does not. "Safe to release" is a state to report, not permission to release.
+- **Changing the science.** Protocol, data split, metric, seeds, publication.
 
-Before tools, write a compact internal decision:
+Everything else goes ahead: probing, diagnosing, fixing, resuming, pulling, retrying a failed job with the same config.
+Stop a run for leakage, a wrong checkpoint or config, a leaked secret or overspending; never idle a paid node over
+missing paperwork that could not make a number wrong.
 
-1. desired result and current verified state;
-2. exact next executable action;
-3. consequence level below;
-4. stop condition and where the result will live.
+Keys live in environment variables or files, travel over stdin, and never appear in a command, a log or a shared disk.
+A token on a rented machine is short-lived, scoped, and deleted after use.
 
-Do not preload incident catalogues, every platform profile, or a whole project SSoT. Pick one profile and one
-phase reference. Keep large evidence out of model context: verify identity/schema, parse task-relevant fields,
-and retain paths/hashes as an evidence index.
+## The path
 
-## Consequence-based assurance
+1. **Read one profile**, `profiles/<platform>.md`: paths, proxy, what stops the meter, what a stop destroys. Training and
+   inference run on the node, never on the operator's machine; locally, never in conda `base` (`references/run-local/`).
+2. **Before renting.** Run the exact launch command on CPU with tiny data through every stage: stage switches, a save and
+   reload, validation, test, export. Losses stay finite and the parameter count matches the reference. Run
+   `scripts/preflight_audit.py` on one real batch (a normalization layer whose eps outweighs the signal trains on eps).
+   Check that every config, checkpoint and dataset the run needs exists.
+3. **Launch the node's own chain**, detached: `scripts/node_run.sh.template` arms a dead-man timer (planned runtime × 1.5 +
+   the pull window), probes the GPU and disk, runs the queue, hashes the results and powers off. Where a stop loses the
+   disk or keeps billing, `STOP_CMD` is `:` (profile §8): then nothing on the node stops the meter, you do, after step 8.
+   Start it before any local step that can wait for a person: an unanswered prompt idles a paid GPU overnight.
+4. **In the first minutes, make it fast.** Time about 50 steps (`time_steps` in `scripts/preflight_audit.py`) in a
+   copy of the script, since timed steps are real updates, and find what limits them. Waiting
+   for data more than 20 % of the time, work left on the CPU that the GPU could do (simulation, transforms, metrics), idle
+   memory, missing mixed precision or `torch.compile`: fix it before the long run
+   (`references/training/throughput-profiling.md`, T1–T8 data, T9–T18 compute), in samples per second, with the same
+   change in every arm of a comparison. If projected hours × price still exceed the budget, tell the user the numbers now.
+   If the numbers are for a paper, spend the 30 minutes of `references/verifying/preflight-review.md` before the long run.
+5. **Use more machines, not fewer.** Independent runs each get their own, in parallel, once one pilot has passed a check
+   fixed in advance; one job per GPU.
+6. **Watch with one watcher** that wakes the model only for a finish, a failure, a stall or an agreed check-in
+   (`references/run-remote/monitoring_patterns.md`). A status line gives the metric, the reference run's value at the same
+   epoch, and the age of the data. A live process is not a learning model.
+7. **Before the budget runs out**, if validation is still improving in any arm of the comparison, show the user the curve,
+   the extra hours and their cost while there is time to answer; if they extend, re-arm the timer.
+8. **Bring back**, then stop. On AutoDL the node has powered itself off by then: boot it without a GPU. Time a small
+   transfer on each route (node ↔ object storage, node ↔ this machine) and take the faster; what only passes through this
+   machine is deleted after it is verified. Check the hashes on arrival, then shut down and read the stop back. Report with the pictures first (reconstructions, masks, failures), then the numbers.
+   Long-term copies belong to `mirror-research-artifacts`.
+9. **Before the last copy on a machine is destroyed**: another copy matches by SHA-256, its `best.pth` loads, and the
+   reported metric has been recomputed once from the saved predictions. Then ask. At the end of a campaign list the
+   machines that hold nothing unique any more, with what their disks still cost, and propose releasing them.
 
-Classify the next consequence, not the noun used in a handoff:
+Never edit a script that a running process still executes (bash reads it by byte offset): copy it and start the copy.
+After a lost connection, a restart or a compaction, look at the process and the files before believing any status.
+No connection, a silent log, two identical stack dumps and a file missing from the shared disk each prove nothing: a run
+may be waiting for a slow disk, and a result may lie on the node with only its copy failed. Before you kill, rerun or shut
+down, see that the process, its CPU and disk counters and its newest checkpoint all stand still, and look on the node itself.
+A full disk is a recovery task: stop new writers, clear regenerable caches, then ask for more space; never shrink the
+experiment silently. After the same control step has failed twice, find the cause instead of writing a third version.
 
-| Level | Examples | Required assurance |
-|---|---|---|
-| **L0 observe** | read-only probe, log/metadata parse, offline plan, same-scope pre-execution repair | no new gate or receipt; preserve host identity and observational behavior |
-| **L1 reversible local** | fresh local staging, deterministic test, non-overwriting config generation | one relevant check and ordinary rollback |
-| **L2 remote/costly non-destructive** | launch to a fresh path, pull, mirror, shutdown that preserves disk | one action-specific preflight, one compact receipt, one independent postcheck |
-| **L3 irreversible/scientific authority** | release/terminate that destroys storage, deletion, overwrite, new paid scope, protocol change, metric or paper promotion | current explicit scoped authority plus an independent consequence check |
+## Is the number real?
 
-One consequence gets one assurance chain. Reuse accepted immutable evidence; never nest generic approval
-packages or make a reviewer re-approve read-only diagnosis. Execution permission is not task authority, but an
-already authorized bounded outcome carries through non-overwriting diagnosis, tests, parsing, hashes, and
-same-scope repair. Re-ask only when cost, irreversibility, protocol, publication, or target scope actually changes. Ask for a paid launch once per session: the goal and the total budget; record the user's words in the state file, then pick and start GPUs inside that total without asking. A larger total, a new goal or a new session gets one confirming sentence.
+A surprising number is a bug, an effect or noise until shown which. Before reporting one:
 
-**A research-protocol gate may only fail closed when passing it would make a reported number wrong.** Before writing or
-honouring one, name the claim it protects. Split leakage, checkpoint/config mismatch, metric-definition drift,
-selection-on-test: fail closed. Missing paperwork, an absent manifest, an unavailable validator, a receipt that
-cannot be regenerated on this machine: warn, record the gap in the artifact, and PROCEED. A red gate that
-cannot make any number wrong is costing GPU hours and calendar days to protect a filing cabinet. When a gate
-blocks and the substantive evidence is already in hand by another route, say so in one line and continue on
-that route — do not idle a paid node waiting for a human to adjudicate paperwork. Data, secret and spend guards stay closed.
+- diff the resolved config against the control, read the curve rather than its endpoint, reproduce into a new path;
+- give competing methods the same tuning budget; change one thing at a time when claiming a cause;
+- look for leakage in the prepared data, not the preparation code; select on validation, touch test once;
+- state seeds and metric direction (PSNR, SSIM, mAP up; LPIPS, NMSE down), and recompute the metric from saved predictions.
 
-For a routine probe, launch, pull, or shutdown, use the maintained primitive. After one failed package and one
-successor, stop version churn: repair the primitive, use a minimal operator-visible command, or report one blocker. A
-protocol-preserving scientific source successor is not a renamed control package: keep frozen bytes immutable, bind
-one minimal successor to a fresh run identity, and test the changed behavior through the real consumer.
+A matching hash proves the file, a clean load proves the checkpoint, a fresh evaluation proves the metric. Without ground
+truth, show predictions and report no accuracy. Method and worked cases: `references/verifying/methodology.md`.
 
-Action economics, authority retirement, capacity semantics, and exact-chain regression live in
-`references/run-remote/control-economy.md`; load it only for remote mutation, custody, storage recovery, or teardown.
+`scripts/reconcile.py` compares the numbers quoted in a paper, slides or README with the evidence file. A results page
+for the author keeps three sections, main line (主线), side evidence (旁证, where old-configuration numbers go) and gaps (缺口).
 
-## RUN
+## When something breaks
 
-### Local machine
+| Symptom | Open |
+|---|---|
+| OOM on the GPU, or a bare "Killed" | `references/training/oom-memory.md`; `references/run-remote/gotchas_universal.md` U9–U11 |
+| NaN, loss spikes, precision | `references/training/precision-stability.md` |
+| Loss flat, all-zero metric, output ignores input | `references/training/convergence-debugging.md`; `references/verifying/representation-collapse.md` |
+| Slow, GPU idle | `references/training/throughput-profiling.md`; `references/training/data-pipeline.md` |
+| Resume went wrong, spot eviction | `references/training/checkpoint-resume.md`; `references/run-remote/spot-resilience.md` |
+| Multi-GPU hang, launch, multi-node | `references/training/distributed-launch.md`; `references/run-remote/multinode.md` |
+| Trouble specific to a task (diffusion, detection, LLM, …) | `references/training/by-domain.md` |
+| SSH, transfer, credentials, mainland China network | `references/run-remote/ssh_transport.md`; `references/run-remote/china-network.md` |
+| Disk, containers, tools, anything else on the box | `references/run-remote/gotchas_universal.md` |
+| Passes the smoke, fails for real | `references/verifying/smoke-hidden-failures.md` |
 
-- Never train, infer, or install deep-learning packages in conda `base` on a persistent machine. Enumerate, select
-  the project environment, confirm `sys.executable`, then run (`references/run-local/env-hygiene.md`).
-- Route launch, multi-GPU, and local OOM to the matching file under `references/run-local/`.
-
-### Rented or shared machine
-
-0. Heavy compute (training, `torchrun`, inference) runs on the node, never on the operator's machine; if a local guard blocks it, go remote.
-   Big files may transit this machine (step 9) but never stay on it. Before a paper experiment's real run, do the 30-minute pre-flight in `references/verifying/preflight-review.md`.
-1. Read exactly one `profiles/<platform>.md`; it owns paths, proxy, billing, stop and destruction semantics,
-   and the instance-naming rule (rename every box `<project>-<purpose>-<date>` on creation).
-2. Read `references/run-remote/principles.md`, then the current phase in `references/run-remote/lifecycle_checklist.md`.
-3. Bind source/config/data identities and batch all source changes into one launch. Rehearse the exact command on
-   CPU through every lifecycle point (stage switch, a save via the real probe, validation, test, export); assert
-   finite losses (non-negative only where the objective is) and the reference parameter count. On one real batch,
-   `scripts/preflight_audit.py` must pass: each normalization layer's input spread ≥ 10× its eps, raw inputs finite
-   and of order 0.1–1, no scale set by an offset or one coefficient (`references/verifying/methodology.md` §6).
-4. Execute producer → serializer → actual parser/runner → target shell/OS. Mocks may suppress external side
-   effects, never real parsing, paths, quoting, ancestry, time, or exit propagation.
-5. Launch detached into a fresh `active/<run-id>` and checkpoint to durable storage with idempotent resume. The node
-   runs itself (probe → gate → dead-man → run → power-off) before any local step that can wait on a human: an
-   unanswered prompt idles a paid GPU overnight. Then time ~50 steps (`preflight_audit.py speed`) and fix a data wait
-   above 20 % (`references/training/throughput-profiling.md` T1–T8) or hours × price over budget before the long run.
-6. Close only validated work into `export/<run-id>`; quarantine failures. Never mirror mutable `active/`.
-7. Prove every fail-closed input EXISTS before renting, not after booting. Enumerate what the runner refuses
-   to start without (per-checkpoint resolved config, dataset bundle provenance, prepared manifest) and locate
-   each on the mirror, locally, and on the node. A smoke test proves the box runs, not that the run has inputs.
-8. Independent runs get their own box, in parallel; a serial queue needs a written reason, and a platform limit
-   not seen on the console is none. One writer per GPU still holds: parallel means more machines, never two on one.
-   Say which runs are independent first.
-9. Route big transfers by measured speed: time a small probe on the node↔HF leg and on this machine's leg, take the
-   faster; a hop here is staging only — upload, read back, delete, note it in the receipt.
-
-Storage pressure is an active recovery problem, not a permanent blocker. Treat percentage as warning and
-`required bytes + margin` on the resolved device as the action threshold. Stop new writers, protect
-active/unknown/checkpoint/result/paper-bearing paths, reclaim only proven-regenerable task-local scratch under an
-exact allowlist, mirror valuable portable artifacts when appropriate, then remeasure. If the floor still fails,
-report the exact shortfall, expansion target, restart requirement, and do not silently shrink the science.
-
-## Monitor without burning model turns
-
-The remote job must finish without an active chat. Put correctness on the box: detached process, checkpoint,
-bounded self-completion chain, and explicit artifact/marker. A UI spinner is not a watcher, and a session-bound
-background process is not restart-durable merely because the host still lists it as running.
-
-- Keep exactly one watcher for one live run. It exits on a material event or a bounded timeout.
-- Prefer on-box self-completion and an OS- or product-owned durable watcher whose restart behavior is verified.
-- Wake the model only for a material delta, terminal state, blocker, new authority, or agreed sparse cadence.
-- After restart, compaction, or transport loss, re-probe process/session/artifact truth before trusting UI state.
-- Silence or a log string is not current liveness, and liveness is not health: a status line names the metric,
-  the reference run's same-epoch value and the data's age; costs, durations and timestamps are computed, not recalled.
-- Never edit a script a running process still executes (watcher, relay, queue wrapper): bash reads it by byte offset,
-  so an edit shifts what runs next (11-14: nearly reached a relay's power-off branch). Copy it, start the copy.
-
-Read `references/run-remote/monitoring_patterns.md` (durability, one watcher, polling, recovery) before creating a monitor.
-
-## Pull, shutdown, and release are different consequences
-
-Before destructive teardown or retiring the last independent copy, require exact roster/bytes/SHA-256 and an
-actual restore/readback from the canonical remote into an independent temporary consumer location. On that
-consumer, safely load the checkpoint and recompute every reported metric from the full prediction population. The
-consumer may be another remote node; a resident Mac `.pth` and local `PULL_VERIFIED.json` are not a universal custody requirement.
-Keep a thin logical record with URI, SHA-256, bytes, provider, mutability, verification date, and the bound
-consumer evidence. Current explicit authority still determines the provider action.
-
-- **Dead-man timer at boot** where shutdown keeps disks (AutoDL 关机): set `DEADMAN_SECONDS` (planned runtime × 1.5
-  + pull window) for `scripts/run_one.sh.template`; after pull and hash checks, shut down and read back the stop.
-- **Budget ending before the validation plateau**: put a monitor checkpoint early enough for the user to answer before
-  the training budget ends; if the run, or any arm of a comparison, is still climbing on its validation curve there,
-  tell the user the curve, the estimated extra budget and its cost. If the user adds budget, extend the run and re-arm
-  the dead-man timer so the end-of-budget shutdown does not cut it.
-- **Shutdown** may stop compute while preserving provider disks; it does not imply release.
-- **Release/terminate/destroy** may delete storage or continue billing differently; verify current provider
-  facts from its profile and obtain current L3 authority.
-- A request to make data safe enough that later release would be harmless is a custody quality bar, not
-  release permission. If the user says "shut down, do not release," finish custody, run one idle/no-writer
-  preflight, shut down once, verify offline, and preserve disks.
-- A stale delegated `never release` is a provisional guard, not policy. Once its risk closes and a newer direct user
-  decision authorizes the exact instance consequence, retire it instead of repairing an obsolete package.
-- Keep evidence deletion, cache cleanup, overwrite, shutdown, and provider release as separate decisions.
-
-## VERIFY
-
-A green run is not a trustworthy result. Before reporting a metric or ablation delta:
-
-- state seed and determinism settings;
-- isolate one variable for regression/causal attribution; for method comparisons allow method-specific tuning under the same search budget, and use a small factorial design for suspected interactions;
-- state metric direction (PSNR/SSIM/mAP ↑; LPIPS/NMSE/loss ↓);
-- classify the observation as bug, effect, or noise;
-- probe leakage, fairness, variance, and saved-artifact re-derivation.
-
-The full scientific method is `references/verifying/methodology.md`; symptom-specific routes are
-`representation-collapse.md` and `smoke-hidden-failures.md`. A matching hash proves identity, a safe load proves
-checkpoint structure, and a fresh evaluator proves the metric — none substitutes for another. Audit and
-disclose integrity limits with the conclusion; do not silently relabel controls as paper evidence.
-
-## DELIVER
-
-Remote delivery ends at a validated closed export or a validated thin logical run that points to canonical remote
-checkpoint/results. The canonical capsule layout is `references/run-remote/artifact-layout.md`; long-term project
-organization belongs to `research-artifact-hygiene`, durable/local/cloud replicas to `mirror-research-artifacts`,
-paper synthesis to the relevant paper/figure skill, with `references/delivering/legacy-publication-guidance.md`
-and `scripts/reconcile.py` for synthesis rules and cross-document drift. Keep software and hardware evidence
-separate. This skill never invents ground truth or GT-derived metrics; no-GT hardware retains finite-forward rows
-and applicable prediction/overlay visuals with metrics declared not applicable.
-Lead the user-facing result with usable artifacts and verified status, then residuals and a compact evidence index.
-A results page for the author keeps 主线／旁证／缺口 sections: `scripts/reconcile.py --page <page> --ledger <state head>`
-(or `--evidence` rows with `"pipeline": "mainline" | "legacy" | "side"`) reports old-configuration numbers outside
-旁证 and missing sections, report-only (exit 1 = findings). Without a ledger, give the state head a 「主线与证据」
-item with one indented sub-item per point: `- <point>｜主线：<numbers>｜旧配置：<numbers>｜缺口：<text>`.
-Receipts, failed attempts, and internal control versions stay under the trust area, not in the product structure.
-
-## Resource router
-
-- local execution: `references/run-local/`; per-platform facts: `profiles/`
-- remote lifecycle, transport, storage, monitoring, layout: `references/run-remote/`
-- OOM, hangs, NaN, throughput, convergence, data pipeline, checkpoint resume: `references/training/`
-- scientific result verification: `references/verifying/`; runnable templates and checkers (wrappers, monitors,
-  transfer, acceptance, reconciliation, preflight): `scripts/`
-
-Load only the resource named by the current route. A generalizable, reproduced root cause may be proposed via
-`references/self-improvement.md`; project facts belong in project memory/SSoT, not this global entrypoint.
+Step by step, including teardown: `references/run-remote/lifecycle_checklist.md`. Folders on the node:
+`references/run-remote/artifact-layout.md`. Open only what the current step needs.

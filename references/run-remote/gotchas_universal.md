@@ -15,14 +15,13 @@ Numbering `U1…` is stable; cross-platform additions continue the same series.
 - **Disk & Storage** — U6 disk-full-crashes-torch.save · U7 storage-fails-on-inodes · U8 stage-hot-data-to-NVMe
 - **Memory & OOM** — U9 cgroup-OOM-num_workers×tensor · U10 VRAM-OOM-vs-cgroup-OOM · U11 zombie-VRAM-nvidia-smi-cant-see · U41 host-metrics-lie/oom_kill-counter
 - **Transfer & Download** — U12 scp-resets→resumable-loop · U13 scp-into-uncreated-dir · U14 egress-surcharge+same-AZ · U15 compress-before-the-wire
-- **Monitoring** — U16 stale-waiters/zombie-monitors · U17 unquoted-pipe-grep-hang+robust-poll · U18 two-leg-remote-self-completion · U19 tracker-deletion-lags · U20 hosted-tracker-survives-teardown · U39 live-panel/TB-silently-empty (path/port/process mismatch) · U43 block-buffered-stdout-looks-frozen · U44 ship-back-script-needs-`__main__`-guard
+- **Monitoring** — U19 tracker-deletion-lags · U20 hosted-tracker-survives-teardown · U39 live-panel/TB-silently-empty (path/port/process mismatch) · U43 block-buffered-stdout-looks-frozen · U44 ship-back-script-needs-`__main__`-guard
 - **GPU health** — U21 nvidia-smi-util%-is-a-liar · U22 Xid-48/79-dead-GPU-re-rent · U23 thermal/power-throttle-steals-25-40%
 - **Dataloader & IO** — U24 dataloader-starvation-knobs · U25 many-small-files→shard-into-tar · U40 intra-op-thread-oversubscription-starves-GPU
 - **Env & Container** — U26 CRLF-breaks-sh · U27 overlay-config-files · U28 CUDA-toolkit-vs-driver-vs-torch · U29 install-from-lockfile · U30 pin-image-by-sha256 · U31 container-runs-but-no-GPU · U42 box-code-drift/verify-deploy
 - **Cost & teardown** — U32 task-epoch-default · U33 silent-checked-sync
 - **Secrets & trackers** — U34 secrets-via-stdin · U35 tracker-offline-without-key
-- **Delegated (cross-link only)** — U36 cuDNN-nondeterminism · U37 matplotlib-2^16 · U38 GPU-0%-util-data-bound
-- **Pointers** — spot/preemption → `references/run-remote/spot-resilience.md`; multi-node/NCCL → `references/run-remote/multinode.md`
+- **Elsewhere** — cuDNN nondeterminism → `references/training/precision-stability.md` P19; 0 % GPU use while training runs → `references/training/throughput-profiling.md` T3 and T8; spot/preemption → `references/run-remote/spot-resilience.md`; multi-node/NCCL → `references/run-remote/multinode.md`
 
 ## Process & SSH
 
@@ -36,7 +35,7 @@ remote command may have run fine.
 **Fix**: this is **normal, not an error** — re-ssh and verify state, do not panic-retry.
 ```bash
 ssh <host> "tmux kill-session -t qN 2>/dev/null; sleep 3; pkill -9 -f 'src.train'"  # SSH exits 255 here
-ssh <host> "pgrep -af 'src.train' | head -1 || echo CLEAN"                            # separate call verifies
+ssh <host> "pgrep -af '[s]rc.train' || echo CLEAN"                                   # separate call verifies
 ```
 
 ### U2 — tmux holds the script in memory; editing it mid-run re-executes blocks
@@ -47,15 +46,13 @@ advances.
 
 **Root cause**: bash reads a script **by byte-offset on demand**. tmux keeps the launched script as-loaded;
 `scp`-ing a new version mid-run makes bash seek to its saved offset in a *now-different* file, land
-mid-command, and re-execute a block (duplicate runs, stalled queue). A child invocation (`bash run_one.sh`)
-IS re-read fresh for the *next* item — but only if none is parked mid-script. (principle #6.)
+mid-command, and re-execute a block (duplicate runs, stalled queue).
 
 **Fix**: **never overwrite a script any process is executing** — check `pgrep -af <script>` first; version
-the filename for hot changes (`run_one_v2.sh`), point only *new* launches at it. Appending lines to a queue
+the filename for hot changes, point only *new* launches at it. Appending lines to a queue
 file is safe (`while read < file` sees appended bytes); changing structure is not. To hot-swap, kill +
-restart the detach session so fresh bash reads from the top. Recovery: kill the session, copy the finished
-`best.pth` to durable storage, restart `run_queue.sh queue.txt <start_index>` to skip done items, delete any
-duplicate tracker run (cross-link references/verifying/methodology.md **REQUIRED**).
+restart the detach session so fresh bash reads from the top. Recovery: kill the session, relaunch
+the queue (finished jobs are skipped) and delete the duplicate tracker run.
 
 **Related detach trap — a non-exported var doesn't cross into the detach primitive.** A `VAR=x` set in
 your shell before `tmux new-session` / `nohup` is **not** in the detached job's environment unless
@@ -84,7 +81,7 @@ uptime                                                                # low = re
 Clean `dmesg` + idle GPU + roomy cgroup + low `uptime` ⇒ **reboot, not OOM**. Do NOT shrink batch size to
 "fix" a phantom OOM — that masks the one variable under test. **Separate trap**: a dropped poll connection
 ≠ the training dying — re-ssh and check the process/artifact directly (`pgrep -af train`, log tail,
-`best.pth` mtime) before concluding the run died (principle #3).
+`best.pth` mtime) before concluding the run died.
 
 ### U4 — `kill` drops the SSH before a relaunch in the SAME command runs
 
@@ -129,14 +126,15 @@ base IS the env, the right move is to exempt remote/ephemeral base, not to clone
 `unexpected pos N vs M` from inside `torch.serialization`; a leftover `latest.pth.tmp` sits in the
 checkpoint dir; `df` shows the data mount at 100%.
 
-**Root cause**: `torch.save` writes atomically (write `.tmp` → rename); the `.tmp` write hits disk-full and
-errors. Any quota'd/cgroup disk on any rental does this.
+**Root cause**: the disk filled while a checkpoint was being written. Code that writes a `.tmp` and renames it
+(`references/run-remote/spot-resilience.md` §5) leaves the previous checkpoint intact; a bare `torch.save` to
+`latest.pth` leaves that file truncated. Any quota'd/cgroup disk on any rental does this.
 
 **Fix — prevent**: pre-budget `ckpt_size × N_runs + worst_case_latest + tracker_local_cache`; if it exceeds
-the mount, schedule mid-run aggregation to durable storage + delete completed-and-aggregated dirs; in
-`run_one.sh`, on success prune the rolling `latest.pth` and keep only `best.pth` (cross-link
-references/verifying/methodology.md **REQUIRED** for the keepable-checkpoint policy). **Recover**: delete the
-`*.tmp`/`latest.pth` to free several GB — `best.pth` survives, the queue can resume.
+the mount, copy finished runs off the machine during the sweep, and on success prune the rolling `latest.pth` and keep
+`best.pth`. **Recover**: stop the
+writers, delete the `*.tmp` and whatever file is truncated, free space elsewhere, and resume from the newest checkpoint that
+loads. Keep an intact `latest.pth`: it is the resume anchor, and `best.pth` often lacks the optimizer and the schedule.
 
 **The budget check must be a GATE, not a log line.** A launch script that *prints* `df` but never *aborts*
 on it will watch the disk die mid-queue — e.g. `best`+`latest` at ~2.5 GB each × 3 seeds eats a 17 GB
@@ -155,19 +153,12 @@ which writes on the order of `files_per_sample × N_samples × N_conditions` tin
 byte-hog often hides where nobody looks: a **symlinked cache** (`~/.cache/huggingface` mapped onto the data
 disk) can outweigh everything the run created.
 
-**Fix**: monitor `df -i`, not just `df -h`, in Phase 0 and every space check. **Audit the real mount with
-`du`, not assumptions** (`du -sh ~/.cache/huggingface/hub/models--* | sort -rh`). At >=90% use, stop starting
-new writers and compute the absolute `required + margin` floor; the percentage warns, the floor decides.
-Classify exact paths before cleanup: active/unknown/research-bearing stays protected; a proven-regenerable
-task-local cache/temp/failed stage may be reclaimed under a bounded allowlist after no-writer, regeneration
-and byte/inode-reclaim checks, with a thin deletion receipt. Valuable portable outputs move first to a fresh
-private prefix using `mirror-research-artifacts`; cleanup eligibility begins only after exact roster/bytes/SHA,
-independent restore and semantic load pass, and still follows current retention authority. Cap per-sample eval
-visualization (cross-link references/verifying/methodology.md **REQUIRED** for the sizing policy). The
-*inode-cap number* is a profile fact (some platforms enforce a hard ~200K cap; GB-quota'd platforms have
-none); the many-small-files general form is **shard into tar** (U25). If recovery cannot reach the frozen
-floor, report current free, floor, shortfall, recommended expansion and whether restart applies; never silently
-shrink the experiment or delete an unknown path.
+**Fix**: monitor `df -i`, not just `df -h`, before launching and every space check. **Audit the real mount with
+`du`, not assumptions** (`du -sh ~/.cache/huggingface/hub/models--* | sort -rh`). At 90 % stop new writers and
+compare what is free with what the next checkpoints need. Clear regenerable caches, temp files and failed staging
+folders; copy finished runs elsewhere before touching them. Cap per-sample eval images. The inode cap is a profile
+fact (some platforms enforce ~200K); many small files in general → **shard into tar** (U25). If it is still too little,
+tell the user the shortfall in GB and that the disk can be enlarged; never shrink the experiment silently.
 
 ### U8 — Stage hot data to local NVMe before training
 
@@ -210,7 +201,7 @@ host-RAM (U9).
 **Fix**: check free VRAM first (`nvidia-smi --query-gpu=memory.free --format=csv,noheader`); size the batch
 to fit *alongside* any concurrent job; set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` to cut
 fragmentation. (Run heavy DL on the box; do static/shape checks locally — cross-link
-references/verifying/methodology.md **REQUIRED** for local-OOM rationale.)
+references/verifying/methodology.md for local-OOM rationale.)
 
 ### U11 — A zombie holds VRAM `nvidia-smi` cannot see → OOM on an "empty" GPU
 
@@ -220,12 +211,12 @@ after a crashed DDP run or a killed container.
 **Root cause**: a defunct/orphaned process (or a dead container's namespace) still holds CUDA context and
 VRAM, but `nvidia-smi`'s process table can't attribute it — so the GPU *looks* empty while memory is locked.
 
-**Fix**: enumerate the real holders via the device nodes and reap them:
+**Fix**: list the real holders via the device nodes, live training included:
 ```bash
-fuser -v /dev/nvidia* 2>/dev/null   # or: lsof /dev/nvidia*  → kill -9 the listed PIDs
+fuser -v /dev/nvidia*   # or: lsof /dev/nvidia*
 ```
-If containerized, restart the container. Ship a small reaper that flags any PID with persistent VRAM + ~0%
-util beyond a timeout — cross-link `scripts/reap_vram_zombies.sh`.
+Kill only a holder that `nvidia-smi` does not show, that is old and idle, and that belongs to the job that died; a process
+seconds old may just be starting. If containerized, restart the container.
 
 ### U41 — On a shared box, `uptime`/`free` describe the whole physical host, not your container — use cgroup-scoped readings + the `oom_kill` counter
 
@@ -261,10 +252,9 @@ authoritative OOM check is the cgroup `oom_kill` counter, not host `dmesg`/`free
 **Root cause**: a single SSH connection carries the whole transfer; any network blip kills all of it.
 
 **Fix**: loop **per-dir**, each its own SSH session — one failure doesn't lose the others, and re-running
-skips completed dirs. Prefer `rsync -avz --partial --append-verify` (resumes a half-file). Wrap bulk pulls
+skips completed dirs. Prefer `rsync -aL --partial-dir=.rsync-partial` (resumes a half-file, brings the file behind a link). Wrap bulk pulls
 in a `timeout … && break` retry loop: a stall ≠ permanent failure, and resumable transfers accumulate
-progress across kills. Validate any speed test on the **same route** the real transfer uses (principle #7).
-See `scripts/download_loop.sh` for the per-dir pattern.
+progress across kills. Validate any speed test on the **same route** the real transfer uses.
 
 ### U13 — `scp` into a remote dir a sibling command was supposed to create (race)
 
@@ -301,76 +291,22 @@ resume). Pairs with U25 (tar shards compress and transfer as one stream).
 
 ## Monitoring
 
-> **Host-portability note:** any background/task/scheduler primitive named in this section, and the ~600 s
-> foreground cap, are **Claude Code** harness primitives. On another Agent-Skills host (Codex / Cursor /
-> Gemini / Antigravity / …) map them to that agent's equivalents per
-> `references/run-remote/monitoring_patterns.md` §7; the hang/exit physics (an unquoted `|` reading stdin, a
-> never-*exiting* waiter) are pure shell and hold everywhere.
-
-### U16 — Stale background waiters pile up; supersede a run → STOP its waiter; pick the right lifetime
-
-**Symptom**: a "Background tasks" panel shows 8+ "Running" wait-loops at 500–740 min elapsed, each
-ssh-polling every ~20 s, while the GPU is idle and the experiment finished hours ago.
-
-**Root cause**: every kill+restart of a flaky saga armed a NEW `until ssh grep MARKER; do sleep; done`
-waiter but never stopped the OLD one — its marker (in a superseded log) never appears, so it never EXITS (U17).
-
-**Fix**: → `references/run-remote/monitoring_patterns.md` §4 (one waiter per live run, cancelled through the
-host's real task-control capability; lifetime matched to the wait; remote ground truth re-checked after any
-resume). Verify your host's background-task cap and restart behaviour there (§7) instead of assuming one.
-
-### U17 — A silent background monitor that never returns: usually an unquoted `|` in grep
-
-**Symptom**: a background ssh monitor never returns / never notifies; `pgrep` shows a process "alive."
-The run looks hung — but the actual job finished and wrote results fine.
-
-**Root cause**: the wrapper never EXITED — an **unquoted `|` in grep** (`grep -hE noise-sweep|snr=|wrote log`)
-splits into three piped commands and the first, with no filename, reads **stdin** and blocks forever;
-background waiters notify on EXIT only.
-
-**Fix**: → `references/run-remote/monitoring_patterns.md` §0 fact 4 and §1 (quote the regex AND give grep a
-filename, bound the ssh, short-connection poll, verify by artifact not by notification).
-
-### U18 — "I'll check periodically" is a lie unless a trigger is armed; two-leg remote self-completion
-
-**Symptom**: a promise to monitor a multi-hour remote run, then no report for a day — because between turns
-the assistant does not run. A cloud scheduler set up to "ssh in and check" silently can't reach the box.
-
-**Root cause**: two conflated things. (a) Remote self-completion guarantees RESULTS but gives no *reporting
-cadence* — nothing re-invokes the assistant on a timer. (b) A cloud schedule runs in an isolated sandbox with
-**no access to the local SSH key or network** → it cannot `ssh` the rented box, and the SSH private key must
-**never** go into a cloud agent (secret-leak).
-
-**Fix**: → `references/run-remote/monitoring_patterns.md` §5 (the two legs) and §7 (per-host mapping). Note
-that `tmux` is often absent on a fresh box and `apt-get install` fails offline, so
-`nohup ... </dev/null >log 2>&1 &` is the zero-dependency detach that survives an SSH drop; verify it with
-`pgrep -af <script>`.
+Why watchers hang, how to write one that does not, one watcher per run, what a cloud scheduler cannot reach:
+`references/run-remote/monitoring_patterns.md`.
 
 ### U19 — Tracker run deletion lags; a fresh export resurrects "deleted" runs
 
-**Symptom**: `run.delete()` returns, but an immediate `api.runs()` still lists every deleted run; a batch
-history-export minutes later happily re-downloads `<run>__history.csv` for runs just deleted.
+**Symptom**: `run.delete()` returns, but `api.runs()` still lists the runs, and an export minutes later downloads them
+again.
 
-**Root cause**: deletion is asynchronous server-side; list/export endpoints serve stale listings for
-minutes.
+**Root cause**: deletion is asynchronous on the server; list and export endpoints are stale for minutes.
 
-**Fix**: delete → re-verify on a **later** monitoring tick (not a tight loop; a second
-`delete(delete_artifacts=True)` pass is safe). Order matters: do cloud deletions **before** local exports,
-then re-check the export dir for resurrected files and remove them. (cross-link references/verifying/methodology.md
-**REQUIRED** for tracker forensics.)
+**Fix**: delete first, export later, then look for resurrected files.
 
 ### U20 — Local logs die with the instance: use a hosted tracker
 
-**Symptom**: TensorBoard event files written to an ephemeral box vanish on teardown — every curve gone after
-the meter-stop verb runs.
-
-**Root cause**: a rented box's local disk is not durable past `terminate`/`destroy` (principle #4); the
-metric history lived only there.
-
-**Fix**: log metrics to a **hosted tracker** so they survive teardown — `trackio.init(space_id=...)` or
-`wandb` online (push under the platform's proxy if behind a firewall). Poll the tracker's structured alerts
-as the monitor instead of brittle ssh-tail. Cross-link huggingface-skills:huggingface-trackio **REQUIRED**
-for the `init/log/finish/alert` mechanics and `space_id` sync.
+**Fix**: log to `trackio.init(space_id=...)` or online `wandb` (through the platform's proxy behind a firewall). Curves
+then survive the teardown, and their alerts are a better monitor than tailing a log over ssh.
 
 ### U39 — Live monitoring shows nothing (TensorBoard panel empty / `INACTIVE`) but training is fine
 
@@ -390,9 +326,8 @@ box but the port was never tunnelled / declared, so the panel can't reach it.
 the panel's pinned dir, OR symlink the pinned dir at your output (`ln -sfn <your-runs>/<exp> <pinned>/<exp>`);
 no retrain — the running writer keeps appending and the panel reloads it. The pinned path lives in the
 profile (AutoDL `/root/tf-logs`, **AD7**; elsewhere write under the durable mount). (2) **run TB + the
-watcher under the detach primitive** (tmux / nohup / the profile's `DETACH`), never foreground, so they
-survive the session and the ~600 s cap (`references/run-remote/monitoring_patterns.md` §1; cross-host background →
-§7). (3) **expose the port the platform's way** — CN built-in tiles declare it at rent time
+watcher under the detach primitive** (tmux or nohup, profile §6), never foreground, so they
+survive the session and the ~600 s cap (`references/run-remote/monitoring_patterns.md`). (3) **expose the port the platform's way** — CN built-in tiles declare it at rent time
 (`profiles/china.md`), RunPod via its HTTP proxy (100 s Cloudflare cap, fine for a TB UI,
 `profiles/runpod.md`), Lambda / Paperspace / bare-SSH via an `ssh -L 6006:localhost:6006` tunnel
 (`profiles/generic-ssh.md`, `profiles/lambda.md`). Before blaming the
@@ -410,9 +345,9 @@ it advancing.
 it is a pipe or file** — exactly the detached case. The log only flushes when the buffer fills, so a
 healthy run looks silent and a `grep`-on-log liveness check false-alarms on the gap.
 
-**Fix**: run unbuffered — `python -u` or `PYTHONUNBUFFERED=1` (the shipped `scripts/run_one.sh.template`
-already exports it); for a shell pipeline use `stdbuf -oL`. And judge liveness by **artifacts, not stdout
-cadence** — checkpoint `mtime`, the TB scalar API, `nvidia-smi` (monitoring_patterns §0 corollary; the
+**Fix**: run unbuffered — `python -u` or `PYTHONUNBUFFERED=1` (`scripts/node_run.sh.template`
+sets it); for a shell pipeline use `stdbuf -oL`. And judge liveness by **artifacts, not stdout
+cadence** — checkpoint `mtime`, the TB scalar API, `nvidia-smi` (the
 deeper "is it actually hung?" attach is py-spy, throughput-profiling **T21**). A frozen log is the single
 most common false "dead run."
 
@@ -432,7 +367,7 @@ the module in every worker, so any executable top-level code re-runs per worker 
 ### U21 — `nvidia-smi` GPU-Util % is a liar
 
 **Symptom**: the perf tile reads 100% util but throughput is poor; or util looks "busy" while the job is
-actually starved (the inverse of U38, which is the 0%-but-running case).
+actually starved.
 
 **Root cause**: `GPU-Util` means "≥1 kernel ran in the sampling window," not "useful work filled the
 window." A trickle of tiny kernels reads as 100%.
@@ -472,18 +407,18 @@ it where util% hides it).
 in data fetch, not fwd/bwd.
 
 **Root cause**: the input pipeline can't keep the GPU fed — too few workers, no prefetch, host↔device copies
-on the critical path. (Distinct from U38's *0%* CPU-data-bound transform case; this is the partial-starve
+on the critical path. (Distinct from a 0 % reading caused by a CPU transform; this is the partial-starve
 knob set.)
 
 **Fix — tune in order**: `num_workers = cores − 1` (sized against per-worker footprint, U9),
 `persistent_workers=True`, `pin_memory=True`, `prefetch_factor=2`. Pathological cases show >100× gaps from
-these alone. If a heavy per-sample transform is the bottleneck, move it to the GPU (cross-link
-references/verifying/methodology.md **REQUIRED** for the 0%-util diagnosis, U38). Pairs with U8 (stage to NVMe) and U25.
+these alone. If a heavy per-sample transform is the bottleneck, move it to the GPU
+(`references/training/throughput-profiling.md` T8). Pairs with U8 (stage to NVMe) and U25.
 
 ### U25 — Millions of small files on a network/object store → transaction-overhead death; shard into tar
 
 **Symptom**: a dataset of many tiny files streams glacially from a shared/object store; or eval output of
-tens of thousands of per-sample files exhausts inodes (U7) or blows a visualization grid (U37).
+tens of thousands of per-sample files exhausts inodes (U7).
 
 **Root cause**: per-file open/stat/close overhead dominates on networked/object storage; the inode and
 metadata cost scales with file *count*, not bytes.
@@ -539,7 +474,7 @@ protocol has no diffable, reviewable record.
 
 **Fix**: define each protocol variant as a small overlay config (`configs/eval_overlays/<protocol>.yaml` with
 `_base_:` pointing at the canonical leaf) and pass it via `-c`. Reviewable, diff-able, immune to null-parent
-traversal. This is also the **retry-the-identical-config mechanism** (principle #7): an overlay file is a
+traversal. This is also the **retry-the-identical-config mechanism**: an overlay file is a
 stable config a retry re-uses byte-for-byte. To reconstruct a historical protocol, read the artifact
 manifest (`*_manifest.json` records the resolved overrides verbatim).
 
@@ -555,7 +490,7 @@ must match both.** The toolkit must be ≤ what the host driver supports; a proj
 
 **Fix**: keep the image's working torch — filter framework pins out of the remote install:
 ```bash
-grep -ivE '^(torch|torchvision|torchaudio)' requirements.txt > /root/req_remote.txt
+grep -ivE '^[[:space:]]*(torch|torchvision|torchaudio)([^a-z0-9_.-]|$)' requirements.txt > /root/req_remote.txt
 pip install -r /root/req_remote.txt
 ```
 Set `LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$LD_LIBRARY_PATH` when the per-env toolkit must win. Smoke
@@ -609,9 +544,7 @@ the box for the change before relying on it:
 ```bash
 ssh "$HOST" "grep -n '<new symbol / changed line>' /root/<proj>/path/file.py" || echo 'NOT DEPLOYED'
 ```
-or compare a hash (`ssh host 'sha256sum file'` vs local). Make it a pre-flight for any run whose result
-depends on the fix, and part of the **Phase-5 teardown gate** — a verdict produced by stale code is not the
-verdict you think it is (principle #3). Pairs with **U29/U30** (pin deps/image): code AND environment must
+or compare a hash (`ssh host 'sha256sum file'` vs local). Do it before any run whose result depends on the fix. Pairs with **U29/U30** (pin deps/image): code AND environment must
 both be the version you believe.
 
 ## Cost & teardown
@@ -626,7 +559,7 @@ a blanket CLI `--epochs` silently overrides that per-task default.
 
 **Fix**: make the queue support a per-line epoch field (e.g. recon/seg `20`, det `50`); audit the codebase's
 YAML for `epochs:` declarations before deploying (`grep -rE '^\s*epochs:' configs/ | sort -u`). This is a
-config-drift instance — really a smoke/sanity target (cross-link references/verifying/methodology.md **REQUIRED**).
+config-drift instance — really a smoke/sanity target.
 
 ### U33 — Silent sync failure: gate the success line on the actual copy result
 
@@ -635,7 +568,7 @@ the durable dir is missing or empty.
 
 **Root cause**: the sync block does `mkdir -p "$DST"; cp -f ... 2>/dev/null` then `echo synced`
 **unconditionally** — it never checks the exit code. When the durable FS is inode-exhausted (U7) `mkdir`
-fails but the success line still fires, so monitoring looks green while nothing landed (principle #3).
+fails but the success line still fires, so monitoring looks green while nothing landed.
 
 **Fix — checked, gated sync**:
 ```bash
@@ -643,10 +576,10 @@ if mkdir -p "$DST" && cp -f "$CKPT_DIR/best.pth" "$DST/" && [ -f "$DST/best.pth"
     echo "[$(date +%H:%M:%S)] auto-synced $NAME to durable storage"
 else
     echo "[$(date +%H:%M:%S)] !! SYNC FAILED for $NAME (check df -i) — data disk is still source-of-truth"
+    exit 1
 fi
 ```
-Until a download is verified locally, trust the **data-disk** copy, not the "synced" log line. The shipped
-`scripts/run_one.sh.template` carries the checked version.
+Until a download is verified locally, trust the **data-disk** copy, not the "synced" log line.
 
 ## Secrets & trackers
 
@@ -675,28 +608,6 @@ first log lines show `Syncing run <name>` + a run URL — treat the *absence* of
 already finished without a tracker? Backfill from the train log (regex per-epoch summaries →
 `init(..., tags=["backfilled"]) → run.log(..., step=epoch)`). Still in flight? Kill and relaunch with
 `--resume <latest.pth>` (costs ≤1 epoch). Prefer a hosted tracker so metrics survive teardown (U20).
-
-## Delegated — cross-links
-
-### U36 — cuDNN nondeterminism
-
-Same config + seed gives slightly different metrics run-to-run (`cudnn.benchmark=True` picks the fastest
-kernel by first-batch timing). Owned by **references/verifying/methodology.md** (determinism). Cross-link
-references/verifying/methodology.md **REQUIRED**.
-
-### U37 — matplotlib `2^16`-per-axis limit on large eval visualization
-
-A composite grid (one row per sample) on a large test set crashes
-`Image size … must be less than 2^16`, often aborting the summary save. Owned by
-**references/verifying/methodology.md** (eval-artifact sizing). Cross-link references/verifying/methodology.md **REQUIRED**;
-prevent with U25 (cap + shard, don't emit a file/row per sample).
-
-### U38 — GPU at 0% util but training IS running (CPU-data-bound, not stalled)
-
-`nvidia-smi` reads ~0% util yet the step log advances and model memory is loaded — a heavy per-sample CPU
-transform with `num_workers=0` serializes data prep and starves the GPU. Owned by
-**references/verifying/methodology.md** (0%-util diagnosis). Cross-link references/verifying/methodology.md **REQUIRED**; the fix
-knobs are U24, the move-to-GPU remedy is in that skill.
 
 ## Pointers — gotchas catalogued elsewhere
 

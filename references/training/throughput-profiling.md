@@ -4,9 +4,9 @@ This layer owns making training run fast and locating the mechanical bottleneck 
 comms-bound), then applying the right speedup in cost order.
 
 > **Size the run to the box — then PIN it for any comparison.** Auto-sizing batch/`num_workers` to the
-> measured GPU/VRAM/vCPU (Phase 0) to use the card well is fine for a STANDALONE job; but for an ablation
+> measured GPU/VRAM/vCPU to use the card well is fine for a STANDALONE job; but for an ablation
 > or baseline-vs-variant comparison, **pin the same batch across all cells** — auto-maximizing per-box
-> silently changes a variable and breaks comparability (**references/verifying/methodology.md**, REQUIRED).
+> silently changes a variable and breaks comparability (**references/verifying/methodology.md**).
 
 ## Table of contents
 
@@ -18,7 +18,7 @@ comms-bound), then applying the right speedup in cost order.
 - **Memory↔speed trades** — T17 activation checkpointing speed cost · T18 batch size vs throughput · T18b spare-VRAM audit on metered GPUs
 - **Profilers** — T19 torch.profiler (is-it-data-bound) · T20 nsys / Nsight Systems · T21 py-spy (live, no restart) · T22 memory-snapshot pointer
 - **Multi-GPU / multi-node comms** — T23 DDP/FSDP compute-comm overlap
-- **Pointers** — gotchas_universal.md U8/U21/U24/U25/U38 · oom-memory.md · distributed-launch.md · multinode.md · references/verifying/methodology.md (skill)
+- **Pointers** — gotchas_universal.md U8/U21/U24/U25 · oom-memory.md · distributed-launch.md · multinode.md · references/verifying/methodology.md
 
 ## Diagnose first — do NOT tune blind
 
@@ -27,7 +27,7 @@ comms-bound), then applying the right speedup in cost order.
 **Symptom**: training is "slow" and the instinct is to change the model or batch size at random.
 
 **Root cause**: throughput is gated by exactly one of three resources at a time; the fix for each is
-disjoint, so guessing wastes paid wall-clock (principle #1).
+disjoint, so guessing wastes paid wall-clock.
 
 **Fix — classify with one cheap reading each** (heuristic: util consistently >90% ⇒ GPU-bound;
 low/fluctuating ⇒ elsewhere; both CPU+GPU low ⇒ I/O —
@@ -49,7 +49,7 @@ trace** (T19) before changing anything.
 A 100%-util tile can hide a starved GPU (a trickle of tiny kernels reads as 100%). The full diagnosis —
 correlate `clocks.current.sm` + mem-bandwidth util + power via `nvidia-smi dmon -s pucvmet -d 1`, and the
 thermal/power-throttle slowdown — lives in **`references/run-remote/gotchas_universal.md` U21/U23**; read it before concluding a run
-is GPU-bound. The *0%-util-but-running* (CPU-data-bound) inverse is **U38**, owned by references/verifying/methodology.md.
+is GPU-bound. The *0%-util-but-running* (CPU-data-bound) inverse is T3 and T8 below.
 
 ### T3 — Cheap triage when no profiler is wired yet: is the host CPU busy?
 
@@ -137,9 +137,8 @@ the GPU's consume rate, no depth helps — fix the rate (workers T4, GPU transfo
   transaction death + **shard-into-tar / WebDataset** fix = **U25**.
 - **CPU-transform-bound**: a heavy per-sample augment (resize/decode/FFT) saturates CPU; workers CPU-pegged
   (T3), capping at core count. Move the transform to the **GPU** (NVIDIA DALI, `torchvision.transforms.v2`
-  on tensors, kornia) onto idle GPU cycles. The *0%-util* serialized-transform variant is **U38**, owned by
-  references/verifying/methodology.md **REQUIRED** (which also owns whether a GPU-side transform shifted the data
-  distribution).
+  on tensors, kornia) onto idle GPU cycles, then compare a few transformed samples: the GPU version must not
+  shift the data distribution.
 
 **Fix**: read the trace (T19) — time in `read`/`stat` ⇒ U8/U25; time in a transform fn ⇒ move to GPU.
 
@@ -164,7 +163,7 @@ first batch of each new shape and caches the fastest
 stable** — with variable shapes (dynamic resolution, ragged batches) it re-benchmarks every new shape and
 *loses* time. Trade-off: it is **nondeterministic** (picks by first-batch timing), so it fights the
 determinism knobs — whether to enable it for a clean datapoint is owned by precision-stability P19 /
-references/verifying/methodology.md (U36, **REQUIRED**).
+references/verifying/methodology.md.
 
 ### T11 — `channels_last`: free Tensor-Core speedup for conv nets under AMP
 
@@ -233,7 +232,7 @@ raised" (https://docs.pytorch.org/docs/2.12/generated/torch.nn.functional.scaled
   --no-build-isolation`. Prefer a **prebuilt wheel** matching the `cuXX/torchYY/cpZZ` triple
   (https://github.com/Dao-AILab/flash-attention/issues/1038, https://pypi.org/project/flash-attn/). A
   torch/CUDA mismatch is **`references/run-remote/gotchas_universal.md` U28**. Whether the fused kernel changes outputs (causal-mask
-  edge cases) is a numerics check → references/verifying/methodology.md (**REQUIRED**).
+  edge cases) is a numerics check → references/verifying/methodology.md.
 
 ### T15 — `torch.compile`: fuse kernels + cut launch overhead (one line, real gains)
 
@@ -314,7 +313,7 @@ checkpointing on although the model fits → turn it off, ~20–30% free speedup
 below the memory wall → raise it, shrinking grad-accum to keep the effective batch pinned (T18/M5);
 (3) offload/low-mem flags (`device_map`, ZeRO offload, `low_cpu_mem_usage` paths) carried over from a
 smaller box → drop them. Only change the *effective* batch when the run is not part of a pinned
-comparison, then re-scale LR per references/verifying/methodology.md (**REQUIRED**). Stop at ~85–90%
+comparison, then re-scale LR (`references/training/distributed-launch.md` D11). Stop at ~85–90%
 VRAM — fragmentation, eval peaks, and shape variance own the rest; a mid-run OOM on a rented box costs
 more than the last GB ever pays. The target metric is **throughput per rented hour** (samples/s,
 tokens/s), never VRAM%.
@@ -390,9 +389,7 @@ py-spy record -o prof.svg --pid <PID>   # flame graph over a window
 ```
 "The profiled program needs no import, no decorator, and no restart." On a rented box mid-run, `py-spy dump`
 instantly distinguishes a *hung* process (stuck in `recv`/lock/`all_reduce`) from a *slow* one (busy in a
-transform) — pairs with the "is it actually hung?" check (`references/run-remote/gotchas_universal.md` U17,
-references/verifying/methodology.md
-**REQUIRED**). May need `--native` for C-extension frames and `sudo`/`SYS_PTRACE` to attach.
+transform) — pairs with "Reading the state" in `references/run-remote/monitoring_patterns.md`. May need `--native` for C-extension frames and `sudo`/`SYS_PTRACE` to attach.
 
 ### T22 — CUDA memory snapshot/visualizer → `references/training/oom-memory.md` M19
 
@@ -414,7 +411,7 @@ unused-parameter recompute, an off-by-default `find_unused_parameters=True`, a `
 the step, or too-small/too-large buckets.
 
 **Fix (single box, DDP/FSDP — the launch/sharding mechanics live in
-references/training/distributed-launch.md, REQUIRED)**:
+references/training/distributed-launch.md)**:
 - Tune `bucket_cap_mb` (DDP) to batch gradient chunks into fewer, larger all-reduces; set
   `gradient_as_bucket_view=True` to cut a copy. Buckets too small = launch overhead; too large = late
   overlap.
@@ -423,15 +420,15 @@ references/training/distributed-launch.md, REQUIRED)**:
 - Remove per-step host syncs (`loss.item()` every step, prints, eager `.cpu()`) that serialize the stream.
 
 **Inter-node** transport (NCCL picking the wrong NIC, fabric-manager hang, 1800 s timeout masking a
-straggler, MTU mismatch) is **references/run-remote/multinode.md** (**REQUIRED** for ≥2 instances) — a comms "slowdown"
+straggler, MTU mismatch) is **references/run-remote/multinode.md** (needed for ≥2 instances) — a comms "slowdown"
 across boxes is usually one of those, not a bucket-size tune. Whether a world-size change silently rescaled
-the effective batch/LR is a science question → references/verifying/methodology.md (**REQUIRED**).
+the effective batch/LR is a science question → references/verifying/methodology.md.
 
 ## Pointers — throughput gotchas catalogued elsewhere
 
 - **`references/run-remote/gotchas_universal.md`** — **U8** stage hot data to local NVMe (IO-bound) · **U21** `nvidia-smi` util% is
   a liar (+ **U23** thermal/power throttle) · **U24** dataloader-starvation knob order · **U25** millions of
-  small files → shard into tar/WebDataset · **U38** GPU 0%-util CPU-data-bound (owned by verifying-dl).
+  small files → shard into tar/WebDataset.
 - **references/training/oom-memory.md** — M5 micro-batch/grad-accum · M6 bf16 activations · M7 activation
   checkpointing memory rationale · M8 `expandable_segments` · M19 memory snapshot/visualizer.
 - **references/training/precision-stability.md** — P1–P10 the precision decision + AMP mechanics · P2 the
@@ -440,7 +437,7 @@ the effective batch/LR is a science question → references/verifying/methodolog
   and the desync/hang toolkit (the launch substrate this file's T23 sits on).
 - **references/run-remote/multinode.md** — inter-node NCCL/NIC/fabric/timeout/MTU (the wire between boxes). Single-box
   users skip.
-- **references/verifying/methodology.md** (**REQUIRED**) — owns *is-the-number-real*: whether a kernel/precision/compile
-  swap changed the result, whether dropping samples or a GPU-side transform shifted the distribution, the
-  0%-util diagnosis (U38), determinism (U36). This file makes training *fast*; that skill decides if the
+- **references/verifying/methodology.md** — owns *is-the-number-real*: whether a kernel/precision/compile
+  swap changed the result, whether dropping samples or a GPU-side transform shifted the distribution,
+  determinism. This file makes training *fast*; that page decides if the
   *faster result is still true*.

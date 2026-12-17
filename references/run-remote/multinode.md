@@ -4,8 +4,7 @@
 touches the inter-node NCCL transport, fabric-manager, or rendezvous logic below; these **[P]
 platform/topology-specific** gotchas are only for jobs spanning ≥2 rented instances (multi-node DDP, FSDP,
 pipeline/tensor parallel, or elastic training) and assume the checkpoint-to-durable + idempotent-resume spine
-(`references/run-remote/principles.md` #8, cadence and atomic-write in
-`references/run-remote/spot-resilience.md`) is already in place, because multi-node changes only *how the process
+(cadence and atomic write in `references/run-remote/spot-resilience.md`) is already in place, because multi-node changes only *how the process
 group forms and breaks*, never the resume mechanism.
 
 ## Multi-node gotchas
@@ -111,13 +110,13 @@ training state — that is entirely the script's responsibility. A `--max-restar
 load-latest-checkpoint just re-runs `main()` from scratch on every restart.
 
 **Fix.**
-- The per-epoch (or per-N-step) snapshot is what restores state, exactly per `references/run-remote/principles.md` #8: write
+- The per-epoch (or per-N-step) snapshot is what restores state: write
   full state (model + optimizer + LR scheduler + epoch/step + RNG + dataloader position) **atomically**
   (`tmp`→`fsync`→`os.rename`), and **load-latest unconditionally at the top of every launch** so a torchrun restart
   resumes instead of restarting. Cadence formula + atomic-write detail live in `references/run-remote/spot-resilience.md`.
 - Use the c10d rendezvous backend hosted on a `host:port` (no etcd dependency); set `--max-restarts` to survive the
   expected number of preemptions, not 0.
-- **REQUIRED:** treat the restored run as a *resume of the identical config*, never a hand-patched relaunch — a
+- Treat the restored run as a *resume of the identical config*, never a hand-patched relaunch — a
   silently-restarted or reshuffled run is the exact contamination `references/verifying/methodology.md` guards against; confirm
   the resumed step/epoch against the loaded checkpoint before trusting any post-restart metric.
 
@@ -156,10 +155,9 @@ Run this order **before** trusting any multi-node throughput number; it isolates
 - [ ] First real launch with `NCCL_DEBUG=INFO` + `NCCL_ASYNC_ERROR_HANDLING=1`; confirm each rank's `NET/...` line
   names the fast data-plane NIC, not a bridge (MN2, MN3).
 - [ ] In-script load-latest-checkpoint verified to fire on restart **before** relying on `--max-restarts` /
-  elastic membership recovery (MN5, MN6; spine in `references/run-remote/principles.md` #8).
+  elastic membership recovery (MN5, MN6).
 - [ ] Distributed jobs checkpoint **more** often than single-GPU — one preemption wastes N× compute; cadence per
   `references/run-remote/spot-resilience.md`.
 
 For fanning a *sweep* across nodes (independent cells, not one job over many nodes), that is
-`references/run-remote/parallel_ablation.md` — with `superpowers:dispatching-parallel-agents` if it is installed,
-otherwise the independence and reconciliation gates specified in that file — not this file.
+`references/run-remote/parallel_ablation.md`, not this file.
