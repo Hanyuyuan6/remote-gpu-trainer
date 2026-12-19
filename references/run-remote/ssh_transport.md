@@ -214,5 +214,5 @@ unverified. Never delete the old key and blindly re-accept an unreviewed replace
 
 **T7 — `Connection timed out during banner exchange` although TCP connects.** The operator's network filters the
 SSH exchange (the same box answers at once over a phone hotspot), so retrying changes nothing: for a deploy that
-needs SSH, reach the node over a port-443 tunnel (`profiles/autodl.md`, "Test the network before renting") and
+needs SSH, reach the node over a port-443 tunnel (`profiles/autodl.md` §0) and
 change networks only if no tunnel or hop is available; drive running nodes through the profile's non-SSH control channel.

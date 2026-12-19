@@ -70,11 +70,13 @@ Before any billing or teardown step, the agent re-reads the provider's current d
 
 ```text
 SKILL.md      the lifecycle (run, verify, deliver) and a router to the rest
-profiles/     per-platform facts, from launch and storage to teardown and billing
+profiles/     per-platform facts, from launch and storage to teardown and billing;
+              machines of your own go in profiles/my-machines.md, a file you
+              write and the agent reads first
 references/   training failures by symptom (OOM, NaN, hangs, resume, speed),
               remote operations, checks on results
 scripts/      the unattended node run, pre-flight audit, number reconciliation,
-              AutoDL console and port-443 access
+              AutoDL console
 evals/        scenarios that CI checks on each push to main
 ```
 
@@ -140,7 +142,7 @@ remote-gpu-trainer 是一个 Agent Skill，适用于 Claude Code、Codex、Curso
 - 跑完不等于有结果：投稿实验正式跑之前，先花约 30 分钟做六项预检（第六项：对比实验逐行对照原论文的协议，主报设置和测试集在看到任何测试分数之前定死）；之后报种子，归因时一次只改一个变量，对比的方法给同样的调参预算，查泄漏和方差。哈希一致只证明文件相同，安全加载只证明 checkpoint 完好，重新评测才证明指标，三者不能互相代替。
 - 不丢数据、不泄密、不白花钱：要交付的 checkpoint 读回到独立位置、核过哈希、加载并重算指标，你点头之后才释放。每个平台哪个操作才真正停止计费，它都知道；比如 AutoDL 关机 15 天后自动释放，释放会删掉数据盘，只有 `/root/autodl-fs` 会保留。平台、实验跟踪和模型库的密钥只放在环境变量或文件里，经 stdin 传到机器上，不进命令行、日志或共享盘。
 
-支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。国内网络的常见问题，比如 AutoDL 学术加速、HF 镜像、只放行 443 端口时怎么连 SSH，都有现成的处理步骤。
+支持 AutoDL、恒源云、矩池云、Featurize、揽睿星舟、RunPod、vast.ai、Lambda、Paperspace，以及任何能 SSH 登录的机器。国内网络的常见问题，比如 AutoDL 学术加速、HF 镜像，都有现成的处理步骤；校园网只放行 22 和 443 端口时 SSH 为什么卡住、该换哪条路，也写清楚了。你自己已有的机器写进 `profiles/my-machines.md`，agent 会先读它。
 
 安装：把 [Install](#install) 里那段提示词贴给你的 agent；或者克隆到 `~/.claude/skills/remote-gpu-trainer`（Claude Code）或 `~/.agents/skills/remote-gpu-trainer`（其他 agent）。
 

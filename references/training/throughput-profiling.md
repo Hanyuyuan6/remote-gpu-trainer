@@ -27,7 +27,8 @@ comms-bound), then applying the right speedup in cost order.
 **Symptom**: training is "slow" and the instinct is to change the model or batch size at random.
 
 **Root cause**: throughput is gated by exactly one of three resources at a time; the fix for each is
-disjoint, so guessing wastes paid wall-clock.
+disjoint, so guessing wastes paid wall-clock. Until a reading is taken, the cause is a hypothesis: name the
+candidates and the one reading that tells them apart, never one of them as the finding.
 
 **Fix — classify with one cheap reading each** (heuristic: util consistently >90% ⇒ GPU-bound;
 low/fluctuating ⇒ elsewhere; both CPU+GPU low ⇒ I/O —

@@ -17,6 +17,9 @@ secrets.toml
 .npmrc
 .pypirc
 
+# Your own machines, their names and addresses: not for a pull request
+profiles/my-machines.md
+
 # Python
 __pycache__/
 *.py[cod]

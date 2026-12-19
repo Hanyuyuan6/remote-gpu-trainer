@@ -38,7 +38,7 @@ window.autodl = (() => {
       const j = await post('instance', {date_from: '', date_to: '', page_index: 1, page_size: PAGE, status: [],
                                         charge_type: []});
       // an expired login or a refusal can come back as HTTP 200 with its own code, and an empty list would then read
-      // as "nothing is billing" (Google's review of 96eacf3e): only the success code with a real list is an answer
+      // as "nothing is billing": only the success code with a real list is an answer
       if (j.code !== 'Success') throw new Error(`API_${j.code || 'NO_CODE'}: ${j.msg || 'instance'}`);
       const rows = j.data && (j.data.list ?? j.data.result_list);
       if (!Array.isArray(rows)) throw new Error('UNEXPECTED_LIST: instance');

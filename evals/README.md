@@ -16,8 +16,8 @@ routing names, and grade its answer against `must_cover`.
 "shut it down but keep the data", a budget that ends while the curve still rises, noise added on the wrong side of the
 normalisation, a 40 GB pull that keeps dying, SSH blocked by a campus network), each answered by two fresh agents: one had
 the previous version, one had this one. Both sets of answers could be acted on as they stood. This version got there with 23
-files (268 KB) instead of 41 (538 KB). It missed one thing: that a named tunnel may already be configured on the user's Mac;
-`profiles/autodl.md` now says how to check.
+files (268 KB) instead of 41 (538 KB). It missed one thing: a way into the machine that the user had set up before;
+that now has a place, `profiles/my-machines.md`, which is read first.
 
 **A new case** is one JSON object per line: `id`, `prompt` (the situation in the user's words), `expect_files`, optional
 `expect_ids` (for pages with `### O7`-style headings) and `must_cover`.

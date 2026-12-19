@@ -3,7 +3,7 @@
 Every `profiles/<platform>.md` describes ONE platform with the **same 8 sections in the same order**, so
 they are scannable and diffable. (One sanctioned exception: a *family* profile covering several near-clone
 platforms — e.g. `china.md`, `generic-ssh.md` — may append `##` per-platform comparison or diff sections
-after §8; the 8 core sections stay fixed and in order.) A profile owns all the *slow-changing,
+after §8; the 8 core sections stay fixed and in order. Where the ordinary login fails, a `## 0. CONNECT` comes first, as in `autodl.md`: whoever opens the file needs it before anything else.) A profile owns all the *slow-changing,
 per-platform* substrate that the run phases delegate to. It does **not** describe a specific job (that is the sweep file in
 `references/run-remote/parallel_ablation.md`) and never repeats the universal gotchas (those live in `references/run-remote/gotchas_universal.md` — link,
 don't restate).

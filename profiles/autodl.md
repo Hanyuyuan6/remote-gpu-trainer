@@ -24,6 +24,16 @@ The one profile built from the author's own runs. Gotchas that hold on any machi
 > machine is released after 15 days and its data disk is deleted** (AD-DANGER, §5); low balance stops it too. Only
 > `/root/autodl-fs` survives a release.
 
+## 0. CONNECT
+
+`profiles/my-machines.md`, when there is one, says how this user reaches AutoDL: do that. Otherwise test the network in the first
+minute of the first machine, before anything is uploaded, with the port the console shows for it:
+`ssh -o ConnectTimeout=10 -p <port> root@connect.<region>.seetacloud.com true`, once, since bursts get the address refused. A
+campus network that passes only ports 22 and 443 lets this connect and then stalls it in the `banner exchange`. Retrying changes
+nothing: shut the machine down, and let the node open a tunnel that you reach on 443 (a Cloudflare Tunnel, for one). JupyterLab
+(8443) may be blocked too. A phone hotspot is the last resort: whoever asks the user to change networks says in the same message
+when to switch back, and says so again at that moment.
+
 ## 1. LAUNCH
 
 Console: pick a GPU and region in stock → 创建实例 with a PyTorch image → 设置SSH免密登录 once → copy the SSH line and test
@@ -72,7 +82,7 @@ start again. Resume from the latest checkpoint at every start, as everywhere.
 | Action | Meter | `/` and data disk | Reversible |
 |---|---|---|---|
 | 关机 (stop) | GPU billing ends; the data disk still bills a little | kept | yes |
-| 无卡模式 (no-GPU boot) | about ¥0.10/h | kept | yes |
+| 无卡模式 (no-GPU boot), at most two machines at a time | about ¥0.10/h | kept | yes |
 | 释放 (release) | ends | **deleted** | **no** |
 
 - 关机 is the safe park here, unlike on most platforms, but only for 15 days (**AD-DANGER**: the console shows "关机 15 天后释放").
@@ -140,26 +150,6 @@ build. Install with the pins filtered out:
   each boot bills and restarts the 15-day clock. Identify a machine by its full `instance_uuid` and name. A no-GPU boot does
   not work through the API; use the row's 「无卡模式开机」.
 - **Never click a menu entry by remembered position.** The last one under 「更多」 is 「释放实例」. Find it by its text.
-- **Test the network before renting.** Some campus networks complete the TCP handshake on high ports and then pass nothing,
-  so SSH stalls in the `banner exchange`. One attempt from the network you will use:
-  `ssh -o ConnectTimeout=10 -p <port> <host> true`; bursts get the address refused. If it stalls, set up port-443 access:
-  - **Named Cloudflare tunnel**, the main path. It may already be set up: if `security find-generic-password -s
-    autodl-cf-access -a domain -w` prints a domain on your Mac, try `bash scripts/autodl_tunnel.sh ssh nXXX.<domain>` first (the
-    service token is read from the same keychain entry and sent only to names under that domain). To add a machine:
-    `bash scripts/autodl_tunnel_node.sh install` on the node. One tunnel per account; its token lies on the region's shared
-    disk with `gateways.txt` beside it, so every machine that boots there joins by itself. It is the one key that may lie
-    there: it can only join this tunnel. Sub-accounts with file storage see that disk too; if you have any, keep the token on
-    each machine's own disk (`AUTODL_TUNNEL_TOKEN_FILE`). Each fixed name routes to that machine's gateway port and survives
-    power cycles. GPU-mode RTX PRO 6000 containers reach no gateway: while only those run, keep one no-GPU machine on as the
-    relay. The boot hook must not be named `zz-*` (AutoDL's `init.py` deletes those). http2 is far faster than QUIC here
-    (13 s against 77 s for 2 MB). `ps` does not show the loops; use `bash scripts/autodl_tunnel_node.sh status`.
-  - **Quick tunnel**, the fallback: no account, a new random name at every start, read from the shared disk
-    (`bash scripts/autodl_tunnel_fs_name.sh install`; `ls /root/autodl-fs/tunnel-names/`). Any tunnelled machine is a jump host to
-    the others, a fresh one's first login included (`bash scripts/autodl_tunnel.sh jump <name> <gateway> <port>`).
-  - About 2 MB/s down; uploads through a quick tunnel crawl (52 KB/s). Move data by cloning with the data disk or by
-    downloading on the node.
-  - SSH times out while the console says 「运行中」: use the port-443 tunnel; a phone hotspot is the last resort. Whoever asks
-    the user to change networks says in the same message when to switch back, and says so again at that moment.
 - **No SSH at all.** The Jupyter page `/jupyter/tree` still moves files (`PUT /jupyter/api/contents/<path>` with the `_xsrf`
   cookie as `X-XSRFToken`; read back with `cache:"no-store"`) and opens a shell through its terminal websocket; a terminal
   line over 4096 bytes is corrupted silently, so send at most 2.4 KB at a time. A private HF bucket also works as a mailbox:

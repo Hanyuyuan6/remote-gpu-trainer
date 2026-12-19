@@ -1,6 +1,6 @@
 ---
 name: "remote-gpu-trainer"
-description: "AutoDL/vast.ai/RunPod/Lambda/Paperspace远程GPU启动、调试、监控、续训、并行、停止、计算与数据加载优化（榨干GPU）及卡住/OOM/NaN/全零指标排查；可验证状态/selection-best checkpoint/拉回结果。释放实例销毁机器及数据盘，不等同关机。长期镜像/恢复→mirror-research-artifacts。"
+description: "AutoDL/vast.ai/RunPod/Lambda/Paperspace和实验室工作站的远程GPU启动、调试、监控、续训、并行、停止、计算与数据加载优化（榨干GPU）及卡住/OOM/NaN/全零指标排查；可验证状态/selection-best checkpoint/拉回结果。释放实例销毁机器及数据盘，不等同关机。长期镜像/恢复→mirror-research-artifacts。"
 license: MIT
 ---
 
@@ -27,8 +27,10 @@ A token on a rented machine is short-lived, scoped, and deleted after use.
 
 ## The path
 
-1. **Read one profile**, `profiles/<platform>.md`: paths, proxy, what stops the meter, what a stop destroys. Training and
-   inference run on the node, never on the operator's machine; locally, never in conda `base` (`references/run-local/`).
+1. **Read `profiles/my-machines.md` if there is one**: the machines the user already has and how to reach them. What fits a free
+   one goes there before anything is rented. Then read one profile, `profiles/<platform>.md`: paths, proxy, what stops the meter,
+   what a stop destroys. Training and inference run on the node, never on the operator's machine; locally, never in conda `base`
+   (`references/run-local/`).
 2. **Before renting.** Run the exact launch command on CPU with tiny data through every stage: stage switches, a save and
    reload, validation, test, export. Losses stay finite and the parameter count matches the reference. Run
    `scripts/preflight_audit.py` on one real batch (a normalization layer whose eps outweighs the signal trains on eps).

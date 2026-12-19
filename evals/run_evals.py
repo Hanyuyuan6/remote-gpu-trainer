@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+OWN = "profiles/my-machines.md"  # the user writes this one, so it may be missing
 LINK = re.compile(r"(?<![\w/.-])((?:references|scripts|profiles|evals)/[\w./-]+\.(?:md|py|sh\.template|sh|jsonl|js)\b)")
 
 
@@ -27,7 +28,7 @@ def main() -> int:
             print(f"[FAIL] {case['id']}: {problem}")
     print(f"{len(cases) - failed}/{len(cases)} cases reachable")
     broken = sorted({f"{page.relative_to(REPO)} -> {name}" for page in REPO.rglob("*.md")
-                     for name in LINK.findall(page.read_text(encoding="utf-8")) if not (REPO / name).exists()})
+                     for name in LINK.findall(page.read_text(encoding="utf-8")) if name != OWN and not (REPO / name).exists()})
     print("\n".join(f"[FAIL] broken link: {item}" for item in broken) or "links ok")
     return 1 if failed or broken else 0
 
